@@ -8,6 +8,8 @@ import ProjectLayoutSelector from './components/ProjectLayoutSelector.vue'
 import { appearanceSettingsMessages as messages } from './messages'
 import { injectAppearanceSettings } from './providers'
 
+defineProps<{ localOnly?: boolean }>()
+
 const appearance = injectAppearanceSettings()
 const { formatMessage } = useVIntl()
 
@@ -36,7 +38,7 @@ const sidebarPreferenceValues = sidebarPreferences?.value
 				<h2 class="m-0 text-xl font-semibold text-contrast">
 					{{ formatMessage(messages.colorThemeTitle) }}
 				</h2>
-				<p class="m-0 text-secondary">
+				<p v-if="!localOnly" class="m-0 text-secondary">
 					{{ formatMessage(messages.colorThemeDescription) }}
 				</p>
 			</div>
@@ -52,6 +54,7 @@ const sidebarPreferenceValues = sidebarPreferences?.value
 			/>
 
 			<AppearanceSettingRow
+				v-if="!localOnly"
 				class="mt-6"
 				control-id="sync-theme-across-devices"
 				:heading-level="3"

@@ -4,7 +4,7 @@ use super::model::{
     InstallPhaseDetails, InstallPhaseId, InstallProgress,
 };
 use super::store;
-use crate::state::{ModrinthCredentials, State};
+use crate::state::State;
 use regex::{Captures, Regex};
 use sqlx::Row;
 use std::fmt::Write as _;
@@ -602,13 +602,8 @@ async fn censor_support_text(
     mut text: String,
     state: &State,
 ) -> crate::Result<String> {
-    for credentials in ModrinthCredentials::get_all(&state.pool).await? {
-        replace_nonempty(
-            &mut text,
-            &credentials.session,
-            "{MODRINTH_ACCESS_TOKEN}",
-        );
-    }
+    // Redact old launcher logs on demand without loading any account sessions.
+    text = redact_legacy_sessions(&text, &state.pool).await?;
 
     for token in minecraft_tokens(&state.pool).await? {
         replace_nonempty(&mut text, &token, "{MINECRAFT_TOKEN}");
@@ -617,6 +612,29 @@ async fn censor_support_text(
     text = censor_ip_addresses(text);
 
     Ok(text)
+}
+
+async fn redact_legacy_sessions(
+    text: &str,
+    pool: &sqlx::SqlitePool,
+) -> crate::Result<String> {
+    Ok(sqlx::query_scalar(
+        "WITH RECURSIVE
+            sessions(n, token) AS (
+                SELECT row_number() OVER (ORDER BY length(session_id) DESC), session_id
+                FROM modrinth_users WHERE session_id != ''
+            ),
+            redacted(n, contents) AS (
+                SELECT 0, ?
+                UNION ALL
+                SELECT s.n, replace(r.contents, s.token, '{MODRINTH_ACCESS_TOKEN}')
+                FROM redacted r JOIN sessions s ON s.n = r.n + 1
+            )
+         SELECT contents FROM redacted ORDER BY n DESC LIMIT 1",
+    )
+    .bind(text)
+    .fetch_one(pool)
+    .await?)
 }
 
 async fn minecraft_tokens(
@@ -671,4 +689,28 @@ fn censor_ip_addresses(text: String) -> String {
             }
         })
         .into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact_legacy_sessions;
+
+    #[tokio::test]
+    async fn support_details_redact_legacy_sessions_without_changing_storage() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE modrinth_users (session_id TEXT, active INTEGER)")
+            .execute(&pool).await.unwrap();
+        let original = "old-session other-token";
+        assert_eq!(redact_legacy_sessions(original, &pool).await.unwrap(), original);
+        sqlx::query("INSERT INTO modrinth_users VALUES ('old-session', 1), ('other-token', 0)")
+            .execute(&pool).await.unwrap();
+        assert_eq!(
+            redact_legacy_sessions(original, &pool).await.unwrap(),
+            "{MODRINTH_ACCESS_TOKEN} {MODRINTH_ACCESS_TOKEN}"
+        );
+        let active: String = sqlx::query_scalar(
+            "SELECT session_id FROM modrinth_users WHERE active = 1"
+        ).fetch_one(&pool).await.unwrap();
+        assert_eq!(active, "old-session");
+    }
 }

@@ -43,6 +43,8 @@ pub enum RelayRoutingError {
 	UnsupportedUrl,
 	#[error("The Relay token is not a valid HTTP header")]
 	InvalidToken,
+	#[error("Modrinth account features are disabled in ModBridge")]
+	AccountDisabled,
 }
 
 pub fn get_relay_base_url() -> &'static str {
@@ -71,7 +73,10 @@ pub fn is_relay_url(url: &str) -> bool {
 
 /// Routes supported upstream requests through Relay and rejects unsupported destinations.
 pub fn route_url_through_relay(url: &str) -> Result<String, RelayRoutingError> {
-	route_url_with_base(url, get_relay_base_url())
+	Ok(
+		checked_http_target(url, get_relay_base_url(), &reqwest::Method::GET)?
+			.to_string(),
+	)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,12 +114,7 @@ fn modrinth_route_with_base(
 	None
 }
 
-pub fn route_websocket_url_through_relay(
-	url: &str,
-) -> Result<String, RelayRoutingError> {
-	route_websocket_url_with_base(url, get_relay_base_url())
-}
-
+#[cfg(test)]
 fn route_websocket_url_with_base(
 	url: &str,
 	relay_base: &str,
@@ -153,55 +153,7 @@ fn route_websocket_url_with_base(
 	Ok(target.to_string())
 }
 
-/// Connects a validated Relay WebSocket through the process's HTTP proxy when configured.
-pub async fn connect_relay_websocket(
-	request: async_tungstenite::tungstenite::handshake::client::Request,
-) -> crate::Result<(
-	async_tungstenite::WebSocketStream<async_tungstenite::tokio::ConnectStream>,
-	async_tungstenite::tungstenite::handshake::client::Response,
-)> {
-	let url = Url::parse(&request.uri().to_string())?;
-	let proxy_variables = if url.scheme() == "wss" {
-		["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]
-	} else {
-		["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
-	};
-	let proxy = proxy_variables.into_iter().find_map(|name| {
-		std::env::var(name)
-			.ok()
-			.filter(|value| !value.trim().is_empty())
-	});
-	let no_proxy = std::env::var("NO_PROXY")
-		.or_else(|_| std::env::var("no_proxy"))
-		.unwrap_or_default();
-	let bypass_proxy = url.host_str().is_some_and(|host| {
-		no_proxy.split(',').any(|entry| {
-			let entry = entry.trim().trim_start_matches('.');
-			!entry.is_empty()
-				&& (entry == "*"
-					|| host.eq_ignore_ascii_case(entry)
-					|| host
-						.to_ascii_lowercase()
-						.ends_with(&format!(".{}", entry.to_ascii_lowercase())))
-		})
-	});
-	let proxy = if bypass_proxy { None } else { proxy.as_deref() };
-	tokio::time::timeout(
-		std::time::Duration::from_secs(15),
-		connect_relay_websocket_with_proxy(
-			request,
-			get_relay_base_url(),
-			proxy,
-		),
-	)
-	.await
-	.map_err(|_| {
-		crate::ErrorKind::OtherError(
-			"Relay WebSocket connection timed out".to_string(),
-		)
-	})?
-}
-
+#[cfg(test)]
 async fn connect_relay_websocket_with_proxy(
 	request: async_tungstenite::tungstenite::handshake::client::Request,
 	relay_base: &str,
@@ -311,7 +263,7 @@ pub(crate) fn relay_request_with_base(
 	relay_base: &str,
 	token: Option<&str>,
 ) -> Result<reqwest::RequestBuilder, RelayRoutingError> {
-	let target_url = route_url_with_base(url, relay_base)?;
+	let target_url = checked_http_target(url, relay_base, &method)?;
 	let mut request = client.request(method, target_url);
 	if let Some(token) = token {
 		let mut token = reqwest::header::HeaderValue::from_str(token)
@@ -364,6 +316,90 @@ fn parse_relay_base(relay_base: &str) -> Result<Url, RelayRoutingError> {
 		return Err(RelayRoutingError::InvalidBase);
 	}
 	Ok(base)
+}
+
+fn checked_http_target(
+	url: &str,
+	relay_base: &str,
+	method: &reqwest::Method,
+) -> Result<Url, RelayRoutingError> {
+	let routed = route_url_with_base(url, relay_base)?;
+	let url = Url::parse(&routed).map_err(|_| RelayRoutingError::InvalidUrl)?;
+	let base = parse_relay_base(relay_base)?;
+	if !allows_launcher_request(&url, &base, method) {
+		return Err(RelayRoutingError::AccountDisabled);
+	}
+	Ok(url)
+}
+
+/// Check the routed path so cached Relay URLs and upstream URLs have the same policy.
+fn allows_launcher_request(
+	url: &Url,
+	base: &Url,
+	method: &reqwest::Method,
+) -> bool {
+	let Some(path) = url.path().strip_prefix(base.path().trim_end_matches('/'))
+	else {
+		return false;
+	};
+	let mut segments = path.trim_matches('/').split('/');
+	let route = match segments.next() {
+		Some("modrinth") => segments.next(),
+		route => route,
+	};
+	let read = matches!(*method, reqwest::Method::GET | reqwest::Method::HEAD);
+	match route {
+		Some(
+			"archon"
+			| "staging-archon"
+			| "shared-instances"
+			| "staging-shared-instances"
+			| "nodes"
+			| "ws"
+			| "site",
+		) => return false,
+		Some("cdn" | "staging-cdn") => return read,
+		Some("api" | "staging-api") => {}
+		_ => return true,
+	}
+	if !matches!(segments.next(), Some("v2" | "v3")) {
+		return false;
+	}
+	let resource = segments.collect::<Vec<_>>();
+	if method == reqwest::Method::POST {
+		return matches!(
+			resource.as_slice(),
+			["version_files"] | ["version_files", "update" | "update_many"]
+		);
+	}
+	read && matches!(
+		resource.as_slice(),
+		["search"
+			| "projects"
+			| "versions"
+			| "organizations"
+			| "teams" | "users"]
+			| ["users", "search"]
+			| ["user", _]
+			| ["user", _, "projects" | "organizations" | "collections"]
+			| [
+				"tag"
+					| "project" | "organization"
+					| "team" | "version"
+					| "version_file"
+					| "collection",
+				_
+			] | [
+			"project",
+			_,
+			"version" | "members" | "dependencies" | "organization"
+		] | ["version_file", _, "download"]
+	)
+}
+
+pub fn allows_relay_redirect(url: &Url, base: &Url) -> bool {
+	is_relay_destination(url, base)
+		&& allows_launcher_request(url, base, &reqwest::Method::GET)
 }
 
 fn is_relay_destination(url: &Url, base: &Url) -> bool {
@@ -442,12 +478,13 @@ fn relay_redirect_policy_with_base(
 			attempt.error("Too many Relay redirects")
 		} else if base
 			.as_ref()
-			.is_some_and(|base| is_relay_destination(attempt.url(), base))
+			.is_some_and(|base| allows_relay_redirect(attempt.url(), base))
 		{
 			attempt.follow()
 		} else {
-			attempt
-				.error("Relay redirect to an external destination was blocked")
+			attempt.error(
+				"Relay redirect to an unsupported destination was blocked",
+			)
 		}
 	})
 }
@@ -457,6 +494,101 @@ mod tests {
 	use super::*;
 
 	const TEST_RELAY: &str = "https://relay.modbridge.internal";
+
+	#[test]
+	fn account_requests_are_denied_before_http_or_redirects() {
+		use reqwest::Method;
+		let base = format!("{TEST_RELAY}/relay");
+		let parsed = Url::parse(&base).unwrap();
+		for path in [
+			"api/v2/user",
+			"api/v3/user/me/preferences",
+			"api/v2/session/refresh",
+			"api/v3/friends",
+			"api/v3/subscriptions",
+			"api/analytics/playtime",
+			"api/_internal/launcher_socket",
+			"modrinth/api/v3/notifications",
+			"staging-api/v3/auth/login",
+			"ws/_internal/launcher_socket",
+			"shared-instances/v1/instances/42",
+			"staging-shared-instances/v1/invites/42",
+			"archon/v1/servers",
+			"nodes/node-a.modrinth.com/server/download",
+		] {
+			let url = format!("{base}/{path}");
+			assert!(
+				!allows_relay_redirect(&Url::parse(&url).unwrap(), &parsed),
+				"{path}"
+			);
+			assert!(
+				matches!(
+					checked_http_target(&url, &base, &Method::GET),
+					Err(RelayRoutingError::AccountDisabled)
+				),
+				"{path}"
+			);
+		}
+		for (method, url) in [
+			(Method::GET, "https://api.modrinth.com/v3/user"),
+			(Method::PATCH, "https://api.modrinth.com/v3/user/alex"),
+			(Method::POST, "https://api.modrinth.com/v2/session/refresh"),
+			(
+				Method::GET,
+				"https://shared-instances.modrinth.com/v1/instances",
+			),
+			(Method::GET, "https://archon.modrinth.com/v1/server"),
+			(Method::GET, "https://node-a.modrinth.com/server/download"),
+		] {
+			assert!(
+				matches!(
+					checked_http_target(url, &base, &method),
+					Err(RelayRoutingError::AccountDisabled)
+				),
+				"{url}"
+			);
+		}
+	}
+
+	#[test]
+	fn public_content_minecraft_and_server_requests_still_work() {
+		use reqwest::Method;
+		let base = format!("{TEST_RELAY}/relay");
+		for (method, url) in [
+			(Method::GET, "https://api.modrinth.com/v2/search?query=name"),
+			(
+				Method::GET,
+				"https://api.modrinth.com/v3/user/alex/projects",
+			),
+			(
+				Method::GET,
+				"https://api.modrinth.com/v3/users/search?query=alex",
+			),
+			(
+				Method::GET,
+				"https://staging-api.modrinth.com/v2/project/id/version",
+			),
+			(
+				Method::POST,
+				"https://api.modrinth.com/v2/version_files/update_many",
+			),
+			(Method::HEAD, "https://cdn.modrinth.com/data/file.jar"),
+			(
+				Method::GET,
+				"https://api.minecraftservices.com/minecraft/profile",
+			),
+			(
+				Method::POST,
+				"https://sessionserver.mojang.com/session/minecraft/join",
+			),
+			(
+				Method::POST,
+				"https://relay.modbridge.internal/relay/server/status",
+			),
+		] {
+			assert!(checked_http_target(url, &base, &method).is_ok(), "{url}");
+		}
+	}
 
 	#[test]
 	fn routes_every_supported_host_and_preserves_path_and_query() {
@@ -564,7 +696,7 @@ mod tests {
 	}
 
 	#[test]
-	fn classifies_cached_and_rewritten_modrinth_urls_for_authentication() {
+	fn classifies_cached_and_rewritten_modrinth_urls() {
 		for url in [
 			"https://cdn.modrinth.com/data/file.jar",
 			"https://staging-cdn.modrinth.com/data/file.jar",
@@ -794,7 +926,7 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn sends_authenticated_json_request_only_to_mock_relay() {
+	async fn sends_only_relay_token_with_public_version_lookup() {
 		use tokio::io::{AsyncReadExt, AsyncWriteExt};
 		let listener =
 			tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -828,14 +960,12 @@ mod tests {
 				}
 			}
 			let received = String::from_utf8(received).unwrap();
-			assert!(
-				received.starts_with(
-					"POST /api/v2/example?name=a%2Fb HTTP/1.1\r\n"
-				)
-			);
+			assert!(received.starts_with(
+				"POST /api/v2/version_files?name=a%2Fb HTTP/1.1\r\n"
+			));
 			let lowercase = received.to_ascii_lowercase();
 			assert!(lowercase.contains("x-modbridge-token: relay-secret\r\n"));
-			assert!(lowercase.contains("authorization: upstream-session\r\n"));
+			assert!(!lowercase.contains("authorization:"));
 			assert!(received.ends_with("{\"name\":\"test\"}"));
 			stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}").await.unwrap();
 		});
@@ -848,12 +978,11 @@ mod tests {
 		let request = relay_request_with_base(
 			&client,
 			reqwest::Method::POST,
-			"https://api.modrinth.com/v2/example?name=a%2Fb",
+			"https://api.modrinth.com/v2/version_files?name=a%2Fb",
 			&base,
 			Some("relay-secret"),
 		)
 		.unwrap()
-		.header("Authorization", "upstream-session")
 		.json(&serde_json::json!({ "name": "test" }))
 		.build()
 		.unwrap();

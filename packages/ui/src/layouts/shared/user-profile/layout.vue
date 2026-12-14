@@ -169,6 +169,7 @@
 					:user="user"
 					:summary="isModrinthUser ? null : profileHeaderSummary"
 					:auth-user="auth.user.value"
+					:show-account-actions="showAccountActions"
 					:edit-profile-link="editProfileLink"
 					:is-modrinth-user="isModrinthUser"
 					:is-official-account="isOfficialAccount"
@@ -470,6 +471,7 @@ const props = withDefaults(
 		siteUrl?: string
 		externalNavigation?: boolean
 		projectLinkMode?: 'website' | 'app'
+		showAccountActions?: boolean
 		editProfileLink?: string | (() => void)
 		onCreateProject?: (event?: MouseEvent) => void
 		onCreateCollection?: (event?: MouseEvent) => void
@@ -482,6 +484,7 @@ const props = withDefaults(
 		siteUrl: 'https://modrinth.com',
 		externalNavigation: false,
 		projectLinkMode: 'website',
+		showAccountActions: true,
 		editProfileLink: undefined,
 		onCreateProject: undefined,
 		onCreateCollection: undefined,

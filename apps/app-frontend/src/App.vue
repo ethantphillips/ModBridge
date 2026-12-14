@@ -1,43 +1,20 @@
 <script setup>
+import { ModrinthApiError, TauriModrinthClient, VerboseLoggingFeature } from '@modrinth/api-client'
 import {
-	AuthFeature,
-	ModrinthApiError,
-	NodeAuthFeature,
-	nodeAuthState,
-	PanelVersionFeature,
-	TauriModrinthClient,
-	VerboseLoggingFeature,
-} from '@modrinth/api-client'
-import {
-	ArrowBigUpDashIcon,
-	ArrowLeftRightIcon,
 	ChevronLeftIcon,
 	ChevronRightIcon,
 	CompassIcon,
 	ImageIcon,
-	LogInIcon,
-	LogOutIcon,
-	MessageIcon,
 	PlayIcon,
 	PlusIcon,
 	RefreshCwIcon,
 	RightArrowIcon,
-	ServerStackIcon,
 	SettingsIcon,
 	ShirtIcon,
-	SpinnerIcon,
-	ToggleRightIcon,
-	UserIcon,
-	UserPlusIcon,
-	XIcon,
 } from '@modrinth/assets'
 import {
-	AccountSwitchOverlay,
 	Admonition,
-	Avatar,
-	ButtonLink,
 	commonMessages,
-	commonSettingsMessages,
 	ContentInstallModal,
 	ContentUpdaterModal,
 	CreationFlowModal,
@@ -47,16 +24,14 @@ import {
 	LoadingBar,
 	NotificationPanel,
 	PopupNotificationPanel,
+	provideAuth,
 	provideModalBehavior,
 	provideModrinthClient,
 	provideNotificationManager,
 	providePageContext,
 	providePopupNotificationManager,
-	TeleportOverflowMenu,
 	TooltipDirective,
-	useDebugLogger,
 	useFormatBytes,
-	UserRoleIcon,
 	useVIntl,
 } from '@modrinth/ui'
 import { renderString } from '@modrinth/utils/parse'
@@ -76,11 +51,10 @@ import AccountsCard from '@/components/ui/AccountsCard.vue'
 import AppActionBar from '@/components/ui/AppActionBar.vue'
 import Breadcrumbs from '@/components/ui/Breadcrumbs.vue'
 import ErrorModal from '@/components/ui/ErrorModal.vue'
-import FriendsList from '@/components/ui/friends/FriendsList.vue'
-import HostingUpdateRequired from '@/components/ui/HostingUpdateRequired.vue'
 import AddServerToInstanceModal from '@/components/ui/install_flow/AddServerToInstanceModal.vue'
 import UnknownPackWarningModal from '@/components/ui/install_flow/UnknownPackWarningModal.vue'
 import IconEditorModal from '@/components/ui/instance_settings/icon-editor-modal/index.vue'
+import LauncherVersion from '@/components/ui/LauncherVersion.vue'
 import MinecraftAuthErrorModal from '@/components/ui/minecraft-auth-error-modal/MinecraftAuthErrorModal.vue'
 import MinecraftRequiredModal from '@/components/ui/minecraft-required-modal/MinecraftRequiredModal.vue'
 import AppSettingsModal from '@/components/ui/modal/AppSettingsModal.vue'
@@ -89,9 +63,7 @@ import ModpackAlreadyInstalledModal from '@/components/ui/modal/ModpackAlreadyIn
 import UpdateToPlayModal from '@/components/ui/modal/UpdateToPlayModal.vue'
 import NavButton from '@/components/ui/NavButton.vue'
 import OnboardingChecklist from '@/components/ui/onboarding-checklist/index.vue'
-import PrideFundraiserBanner from '@/components/ui/PrideFundraiserBanner.vue'
 import QuickInstanceSwitcher from '@/components/ui/QuickInstanceSwitcher.vue'
-import SharedInstanceInviteHandler from '@/components/ui/shared-instances/shared-instance-invite-handler/index.vue'
 import SplashScreen from '@/components/ui/SplashScreen.vue'
 import SyncInstancesUpdateModal from '@/components/ui/sync-instances-update-modal/index.vue'
 import {
@@ -104,8 +76,7 @@ import { useAppEvent } from '@/composables/use-app-event'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { useError } from '@/composables/use-error.js'
 import { useInstanceMetadataRefresh } from '@/composables/use-instance-metadata-refresh'
-import { useQuickInstanceLimit } from '@/composables/use-quick-instance-limit.ts'
-import { isDarkTheme, useTheme } from '@/composables/use-theme.ts'
+import { useTheme } from '@/composables/use-theme.ts'
 import {
 	config,
 	relayHeaders,
@@ -113,47 +84,24 @@ import {
 	resolveRelayUrl,
 	resolveRelayWebSocketUrl,
 } from '@/config'
-import { getAccountAppearance, rememberAccountAppearance } from '@/helpers/account-appearance.ts'
 import { trackEvent } from '@/helpers/analytics'
 import { readUpdateSize, runUpdateCheckWithRetry, selectUpdateResource } from '@/helpers/app-update'
-import { check_reachable } from '@/helpers/auth.js'
-import { get_user, get_user_many, get_version } from '@/helpers/cache.js'
+import { get_version } from '@/helpers/cache.js'
 import { gameSettingsQueryOptions } from '@/helpers/game-options'
 import { install_create_modpack_instance, install_get_modpack_preview } from '@/helpers/install'
-import {
-	can_current_user_use_shared_instances,
-	get as getInstance,
-	run,
-	set_global_synced_option,
-} from '@/helpers/instance'
+import { get as getInstance, run } from '@/helpers/instance'
 import { maxMemoryQueryOptions } from '@/helpers/jre.js'
-import {
-	get as getCreds,
-	getAll as getAllCreds,
-	login,
-	logout,
-	removeUser,
-	setActive,
-} from '@/helpers/mr_auth.ts'
 import { mergeUrlQuery, parseModrinthLink } from '@/helpers/project-links.ts'
-import {
-	appSettingsKeys,
-	appSettingsQueryOptions,
-	get as getSettings,
-	set as setSettings,
-} from '@/helpers/settings.ts'
+import { appSettingsQueryOptions, get as getSettings, set as setSettings } from '@/helpers/settings.ts'
 import { debugStartup, traceStartupStep } from '@/helpers/startup-debug'
 import { get_opening_command, initialize_state } from '@/helpers/state'
 import {
 	gameOptionsSyncSourcesQueryOptions,
 	globalSyncedOptionsQueryOptions,
 	initializedSyncedOptionsQueryOptions,
-	syncedOptionsKeys,
 	syncedServersQueryOptions,
 } from '@/helpers/synced-options'
 import { syncedPackQueryOptions } from '@/helpers/synced-packs'
-import { hasActivePride26Midas, hasMidasBadge } from '@/helpers/user-campaigns.ts'
-import { get_user_preferences } from '@/helpers/user-preferences.ts'
 import { parse_modrinth_user_link } from '@/helpers/users'
 import {
 	areUpdatesEnabled,
@@ -165,12 +113,8 @@ import {
 	setRestartAfterPendingUpdate,
 } from '@/helpers/utils.js'
 import { start_join_server, start_join_singleplayer_world } from '@/helpers/worlds.ts'
-import i18n, { setLocale } from '@/i18n.config'
-import {
-	instanceKeys,
-	instanceListQueryOptions,
-	screenshotKeys,
-} from '@/pages/instance/query-options'
+import { setLocale } from '@/i18n.config'
+import { instanceListQueryOptions } from '@/pages/instance/query-options'
 import {
 	appUpdateState,
 	downloadAvailableAppUpdate,
@@ -190,22 +134,16 @@ import {
 import { createServerInstall, provideServerInstall } from '@/providers/server-install'
 import { setupProviders } from '@/providers/setup'
 import { setupAppEventsProvider } from '@/providers/setup/app-events'
-import { setupAuthProvider } from '@/providers/setup/auth'
 import { setupLoadingStateProvider } from '@/providers/setup/loading-state'
-import { setupAppUserPreferencesProvider } from '@/providers/setup/user-preferences.ts'
 import { appMessages } from '@/utils/app-messages'
 
 import { AppNotificationManager } from './providers/app-notifications'
 import { AppPopupNotificationManager } from './providers/app-popup-notifications'
-import {
-	appSettingsModalOpenProfileKey,
-	appSettingsModalOpenSyncedOptionsKey,
-} from './providers/app-settings-modal'
+import { appSettingsModalOpenSyncedOptionsKey } from './providers/app-settings-modal'
 
 debugStartup('App setup entered')
 const appSettings = useAppSettings()
 const appTheme = useTheme()
-const quickInstances = useQuickInstanceLimit()
 const router = useRouter()
 const route = useRoute()
 const { channel: appEventChannel, events: appEvents } = setupAppEventsProvider()
@@ -227,10 +165,6 @@ updateHistoryNavigationState()
 
 const APP_LEFT_NAV_WIDTH = '4rem'
 const APP_SIDEBAR_WIDTH = 300
-const PRIDE_FUNDRAISER_END_DATE = new Date('2026-07-01T00:00:00Z').getTime()
-const credentials = ref()
-const storedModrinthAccounts = ref([])
-let credentialsRefreshId = 0
 const sidebarToggled = ref(true)
 watch(
 	() => appSettings.toggleSidebar,
@@ -245,16 +179,6 @@ const forceSidebar = computed(
 		route.path.startsWith('/user'),
 )
 const sidebarVisible = computed(() => sidebarToggled.value || forceSidebar.value)
-const hostingRouteActive = computed(() => route.path.startsWith('/hosting'))
-const hostingUpdateRequired = computed(
-	() =>
-		hostingRouteActive.value &&
-		!!appUpdateState.availableUpdate.value &&
-		appUpdateState.updatesEnabled.value,
-)
-const prideFundraiserEnabled = computed(
-	() => appSettings.getFeatureFlag('pride_fundraiser') && Date.now() < PRIDE_FUNDRAISER_END_DATE,
-)
 
 const notificationManager = new AppNotificationManager()
 provideNotificationManager(notificationManager)
@@ -277,7 +201,8 @@ const { addPopupNotification } = popupNotificationManager
 
 const appVersion = getVersion()
 const tauriApiClient = new TauriModrinthClient({
-	userAgent: async () => `modrinth/theseus/${await appVersion} (support@modrinth.com)`,
+	userAgent: async () =>
+		`ethantphillips/ModBridge/${await appVersion} (https://github.com/ethantphillips/ModBridge)`,
 	relayBaseUrl: config.relayBaseUrl,
 	relayAuthToken: config.relayAuthToken,
 	labrinthBaseUrl: config.labrinthBaseUrl,
@@ -288,54 +213,22 @@ const tauriApiClient = new TauriModrinthClient({
 	resolveWebSocketUrl: resolveRelayWebSocketUrl,
 	headers: relayHeaders,
 	allowExternalEmbeds: false,
-	features: [
-		new NodeAuthFeature({
-			getAuth: () => nodeAuthState.getAuth?.() ?? null,
-			refreshAuth: async () => {
-				if (nodeAuthState.refreshAuth) {
-					await nodeAuthState.refreshAuth()
-				}
-			},
-		}),
-		new AuthFeature({
-			token: async () => (await getCreds())?.session,
-		}),
-		new PanelVersionFeature(),
-		new VerboseLoggingFeature(),
-	],
+	features: [new VerboseLoggingFeature()],
 })
 provideModrinthClient(tauriApiClient)
-const { data: authenticatedModrinthUser } = useQuery({
-	queryKey: computed(() => ['authenticated-user', 'campaigns', credentials.value?.user?.id]),
-	queryFn: () => tauriApiClient.labrinth.users_v3.getAuthenticated(),
-	enabled: () => !!credentials.value?.session,
-	retry: false,
+provideAuth({
+	session_token: ref(null),
+	user: ref(null),
+	isReady: ref(true),
+	requestSignIn: () => {},
 })
-useQuery({
-	queryKey: computed(() => instanceKeys.sharedEligibility(credentials.value?.user?.id)),
-	queryFn: can_current_user_use_shared_instances,
-	enabled: () => !!credentials.value?.session && !!credentials.value?.user?.id,
-	retry: false,
-	staleTime: Infinity,
-	refetchOnMount: false,
-	refetchOnWindowFocus: false,
-	refetchOnReconnect: false,
-})
-const hasPlus = computed(() => false)
-const showAd = computed(() => false)
-const adConsentAvailable = computed(() => false)
 providePageContext({
 	hierarchicalSidebarAvailable: ref(true),
-	showAds: showAd,
-	adConsentAvailable,
+	showAds: ref(false),
+	adConsentAvailable: ref(false),
 	floatingActionBarOffsets: {
 		left: ref(APP_LEFT_NAV_WIDTH),
 		right: computed(() => (sidebarVisible.value ? `${APP_SIDEBAR_WIDTH}px` : '0px')),
-	},
-	featureFlags: {
-		serverRamAsBytesAlwaysOn: computed(() =>
-			appSettings.getFeatureFlag('server_ram_as_bytes_always_on'),
-		),
 	},
 	openExternalUrl: (url) => void openUrl(url),
 	downloadFile: (url, name) =>
@@ -368,15 +261,12 @@ const {
 	onboardingChecklist,
 	tags,
 } = setupProviders(
-	tauriApiClient,
 	notificationManager,
-	popupNotificationManager,
 	appEvents,
 	(iconPath) =>
 		creationGeneratedIcon.value?.path === iconPath ? creationGeneratedIcon.value.config : null,
 )
-const { hasLoggedIntoMinecraft, hasLoggedIntoModrinth, showChecklist } = onboardingChecklist
-const showFriendsList = computed(() => !showChecklist.value || hasLoggedIntoModrinth.value)
+const { hasLoggedIntoMinecraft } = onboardingChecklist
 
 async function randomizeCreationIcon() {
 	const generated = await creationIconEditorModal.value?.randomizeAndSave()
@@ -414,16 +304,7 @@ function onCreationIconSaved(iconPath, config) {
 	context.instanceIconPath.value = iconPath
 }
 
-const news = ref([])
-const displayedServerInviteNotifications = new Set()
-const serverInvitePopupNotificationIds = new Set()
-let liveNotificationGeneration = 0
-let liveNotificationsEnabled = true
-
-const offline = ref(false)
-
 const os = ref('')
-const isDevEnvironment = ref(false)
 
 const stateInitialized = ref(false)
 const globalSyncedOptionsQuery = useQuery({
@@ -456,24 +337,6 @@ const isFullscreen = ref(false)
 
 watch([os, isFullscreen], ([osName, fullscreen]) => {
 	document.documentElement.classList.toggle('mac-traffic-lights', osName === 'MacOS' && !fullscreen)
-})
-
-const authUnreachableDebug = useDebugLogger('AuthReachableChecker')
-const authServerQuery = useQuery({
-	queryKey: ['authServerReachability'],
-	queryFn: async () => {
-		await check_reachable()
-		authUnreachableDebug('Auth servers are reachable')
-		return true
-	},
-	refetchInterval: 5 * 60 * 1000, // 5 minutes
-	retry: false,
-	refetchOnWindowFocus: false,
-})
-
-const authUnreachable = computed(() => {
-	// ModBridge operates offline-first; do not show authentication server warnings
-	return false
 })
 
 let unlistenEditMenu
@@ -544,51 +407,9 @@ const messages = defineMessages({
 		id: 'app.update.download-error.missing-version',
 		defaultMessage: 'Failed to download update: no version available',
 	},
-	updateInstalledToastTitle: {
-		id: 'app.update.complete-toast.title',
-		defaultMessage: 'Version {version} was successfully installed!',
-	},
-	updateInstalledToastText: {
-		id: 'app.update.complete-toast.text',
-		defaultMessage: 'Click here to view the changelog.',
-	},
-	authUnreachableHeader: {
-		id: 'app.auth-servers.unreachable.header',
-		defaultMessage: 'Cannot reach authentication servers',
-	},
-	authUnreachableBody: {
-		id: 'app.auth-servers.unreachable.body',
-		defaultMessage:
-			'Minecraft authentication servers may be down right now. Check your internet connection and try again later.',
-	},
-	adsConsentTitle: {
-		id: 'app.ads-consent.title',
-		defaultMessage: 'Your privacy and how ads support Modrinth',
-	},
-	adsConsentBody: {
-		id: 'app.ads-consent.body',
-		defaultMessage:
-			'Ads make Modrinth possible and fund creator payouts. Our partners may store or access cookies in the app to personalize ads and measure performance.',
-	},
-	adsConsentManage: {
-		id: 'app.ads-consent.manage',
-		defaultMessage: 'Manage preferences',
-	},
-	adsConsentReject: {
-		id: 'app.ads-consent.reject',
-		defaultMessage: 'Reject all',
-	},
-	adsConsentAccept: {
-		id: 'app.ads-consent.accept',
-		defaultMessage: 'Accept all',
-	},
 	home: {
 		id: 'app.nav.home',
 		defaultMessage: 'Home',
-	},
-	modrinthHosting: {
-		id: 'app.nav.modrinth-hosting',
-		defaultMessage: 'Modrinth Hosting',
 	},
 	screenshots: {
 		id: 'app.nav.screenshots',
@@ -598,61 +419,13 @@ const messages = defineMessages({
 		id: 'app.nav.create-new-instance',
 		defaultMessage: 'Create new instance',
 	},
-	modrinthAccount: {
-		id: 'app.nav.modrinth-account',
-		defaultMessage: 'Modrinth account',
-	},
-	viewProfile: {
-		id: 'app.nav.view-profile',
-		defaultMessage: 'View profile',
-	},
-	addFriend: {
-		id: 'friends.action.add-friend',
-		defaultMessage: 'Add a friend',
-	},
-	signInToModrinthAccount: {
-		id: 'app.nav.sign-in-to-modrinth-account',
-		defaultMessage: 'Sign into Modrinth',
-	},
-	loadingProfile: {
-		id: 'app.nav.loading-profile',
-		defaultMessage: 'Loading profile...',
-	},
-	switchAccount: {
-		id: 'app.nav.switch-account',
-		defaultMessage: 'Switch account',
-	},
-	addAccount: {
-		id: 'app.nav.add-account',
-		defaultMessage: 'Add account',
-	},
-	removeAccount: {
-		id: 'app.nav.remove-account',
-		defaultMessage: 'Remove account',
-	},
 	restarting: {
 		id: 'app.restarting',
 		defaultMessage: 'Restarting...',
 	},
-	upgradeToModrinthPlus: {
-		id: 'app.nav.upgrade-to-modrinth-plus',
-		defaultMessage: 'Upgrade to Modrinth+',
-	},
-	news: {
-		id: 'app.news.title',
-		defaultMessage: 'News',
-	},
-	viewAllNews: {
-		id: 'app.news.view-all',
-		defaultMessage: 'View all news',
-	},
 	playingAs: {
 		id: 'app.sidebar.playing-as',
 		defaultMessage: 'Playing as',
-	},
-	hostingSupport: {
-		id: 'app.hosting.support',
-		defaultMessage: 'Contact support',
 	},
 })
 
@@ -664,13 +437,9 @@ async function setupApp() {
 		native_decorations,
 		theme,
 		locale,
-		telemetry,
 		hide_nametag_skins_page,
 		advanced_rendering,
 		toggle_sidebar,
-		sync_theme_across_devices,
-		sync_behavior_across_devices,
-		sync_features_across_devices,
 		show_files_tab_in_instances,
 		show_worlds_tab_in_instances,
 		show_screenshots_tab_in_instances,
@@ -693,9 +462,7 @@ async function setupApp() {
 		getCurrentWindow().isFullscreen(),
 	)
 	os.value = await traceStartupStep('Read operating system', getOS)
-	const dev = await traceStartupStep('Read development mode', isDev)
-	isDevEnvironment.value = dev
-	const version = await traceStartupStep('Read app version', getVersion)
+	const version = await traceStartupStep('Read app version', () => appVersion)
 	appSettings.nativeDecorations = native_decorations
 	if (os.value !== 'MacOS') {
 		await traceStartupStep('Apply window decorations', () =>
@@ -705,9 +472,6 @@ async function setupApp() {
 
 	appTheme.preferred = theme
 	appTheme.advancedRendering = advanced_rendering
-	appTheme.syncAcrossDevices = sync_theme_across_devices
-	appSettings.syncBehaviorAcrossDevices = sync_behavior_across_devices
-	appSettings.syncFeaturesAcrossDevices = sync_features_across_devices
 	appSettings.hideNametagSkinsPage = hide_nametag_skins_page
 	appSettings.toggleSidebar = toggle_sidebar
 	appSettings.showFilesTabInInstances = show_files_tab_in_instances
@@ -766,7 +530,6 @@ async function setupApp() {
 		})
 
 	traceStartupStep('Read opening command', get_opening_command).then(handleCommand)
-	traceStartupStep('Refresh startup credentials', fetchCredentials)
 
 	if (pending_update_toast_for_version !== null) {
 		const settings = await traceStartupStep(
@@ -885,39 +648,6 @@ watch(stateInitialized, (ready) => {
 			loading.end(routerToken)
 			routerToken = null
 		}
-
-		queryClient.prefetchQuery({
-			queryKey: ['servers'],
-			queryFn: async () => {
-				const response = await tauriApiClient.archon.servers_v0.list({ limit: 100 })
-				const hasMedalServers = response.servers.some((s) => s.is_medal)
-				if (hasMedalServers) {
-					const subscriptions = await tauriApiClient.labrinth.billing_internal.getSubscriptions()
-					for (const server of response.servers) {
-						if (server.is_medal) {
-							const sub = subscriptions.find((s) => s.metadata?.id === server.server_id)
-							if (sub) {
-								server.medal_expires = new Date(
-									new Date(sub.created).getTime() + 5 * 86400000,
-								).toISOString()
-							}
-						}
-					}
-				}
-				return response
-			},
-			staleTime: 30_000,
-		})
-		queryClient.prefetchQuery({
-			queryKey: ['billing', 'subscriptions'],
-			queryFn: () => tauriApiClient.labrinth.billing_internal.getSubscriptions(),
-			staleTime: 30_000,
-		})
-		queryClient.prefetchQuery({
-			queryKey: ['billing', 'payments'],
-			queryFn: () => tauriApiClient.labrinth.billing_internal.getPayments(),
-			staleTime: 30_000,
-		})
 	}
 })
 
@@ -1009,10 +739,8 @@ const contentInstallModpackAlreadyInstalledModal = ref()
 const addServerToInstanceModal = ref()
 const incompatibilityWarningModal = ref()
 const installToPlayModal = ref()
-const sharedInstanceInviteHandler = ref()
 const updateToPlayModal = ref()
 
-const modrinthLoginModal = ref()
 const appSettingsModal = ref()
 const syncInstancesUpdateModal = ref()
 let syncInstancesUpdateNotificationId = null
@@ -1051,7 +779,6 @@ function showSyncInstancesUpdateNotification() {
 	syncInstancesUpdateNotificationId = notification.id
 }
 
-provide(appSettingsModalOpenProfileKey, () => appSettingsModal.value?.showProfile())
 provide(appSettingsModalOpenSyncedOptionsKey, () => appSettingsModal.value?.showSyncedOptions())
 
 watch(
@@ -1068,385 +795,6 @@ watch(incompatibilityWarningModal, (modal) => {
 		setContentIncompatibilityWarningModal(modal)
 	}
 })
-
-const authProvider = setupAuthProvider(credentials, async (_redirectPath, flow, options) => {
-	if (options?.showModal === false) {
-		await signIn(flow)
-	} else {
-		await requestSignIn(flow)
-	}
-})
-
-const userPreferences = setupAppUserPreferencesProvider(authProvider, notificationManager)
-let userPreferencesSync = Promise.resolve()
-
-watch(
-	[userPreferences.preferences, stateInitialized],
-	([preferences, initialized]) => {
-		if (!preferences || !initialized) return
-
-		userPreferencesSync = userPreferencesSync
-			.then(async () => {
-				const settings = await getSettings()
-				const selectedTheme = preferences.appearance.auto ? 'system' : preferences.appearance.theme
-				const userId = credentials.value?.user_id ?? credentials.value?.user?.id
-				if (userId) {
-					rememberAccountAppearance(userId, preferences.appearance)
-				}
-				if (appTheme.syncAcrossDevices && isDarkTheme(preferences.appearance.theme)) {
-					appTheme.preferredDark = preferences.appearance.theme
-				}
-				const locale = preferences.localization.locale
-				const behavior = preferences.behavior
-				let settingsChanged = false
-
-				if (appTheme.syncAcrossDevices && appTheme.preferred !== selectedTheme) {
-					appTheme.preferred = selectedTheme
-				}
-				if (i18n.global.locale.value !== locale) {
-					await setLocale(locale)
-				}
-
-				if (appTheme.syncAcrossDevices && settings.theme !== selectedTheme) {
-					settings.theme = selectedTheme
-					settingsChanged = true
-				}
-				if (settings.locale !== locale) {
-					settings.locale = locale
-					settingsChanged = true
-				}
-
-				if (behavior && appSettings.syncBehaviorAcrossDevices) {
-					const behaviorFeatureFlags = {
-						compact_instance_cards: behavior.compact_instance_cards,
-						show_instance_play_time: behavior.show_play_time,
-						skip_unknown_pack_warning: !behavior.warn_on_unknown_modpacks,
-						skip_non_essential_warnings: behavior.skip_non_essential_warnings,
-					}
-
-					appSettings.toggleSidebar = behavior.hide_right_sidebar
-					appSettings.hideNametagSkinsPage = behavior.hide_nametag
-					Object.assign(appSettings.featureFlags, behaviorFeatureFlags)
-
-					if (settings.hide_on_process_start !== behavior.minimize_app) {
-						settings.hide_on_process_start = behavior.minimize_app
-						settingsChanged = true
-					}
-					if (settings.toggle_sidebar !== behavior.hide_right_sidebar) {
-						settings.toggle_sidebar = behavior.hide_right_sidebar
-						settingsChanged = true
-					}
-					if (settings.hide_nametag_skins_page !== behavior.hide_nametag) {
-						settings.hide_nametag_skins_page = behavior.hide_nametag
-						settingsChanged = true
-					}
-
-					for (const [flag, value] of Object.entries(behaviorFeatureFlags)) {
-						if (settings.feature_flags[flag] !== value) {
-							settings.feature_flags[flag] = value
-							settingsChanged = true
-						}
-					}
-				}
-
-				if (behavior && appSettings.syncFeaturesAcrossDevices) {
-					const featureFlags = {
-						worlds_in_home: behavior.show_jump_in,
-					}
-					const featureSettings = {
-						show_files_tab_in_instances: 'showFilesTabInInstances',
-						show_worlds_tab_in_instances: 'showWorldsTabInInstances',
-						show_screenshots_tab_in_instances: 'showScreenshotsTabInInstances',
-						show_skin_selector_in_sidebar: 'showSkinSelectorInSidebar',
-					}
-					for (const [key, stateKey] of Object.entries(featureSettings)) {
-						const value = behavior[key] ?? settings[key]
-						appSettings[stateKey] = value
-						if (settings[key] !== value) {
-							settings[key] = value
-							settingsChanged = true
-						}
-					}
-					Object.assign(appSettings.featureFlags, featureFlags)
-					if (typeof behavior.quick_instance_count === 'number') {
-						quickInstances.setLimit(behavior.quick_instance_count)
-					}
-
-					const showAllScreenshots = behavior.show_all_screenshots
-					if (typeof showAllScreenshots === 'boolean') {
-						const globalSyncedOptions =
-							globalSyncedOptionsQuery.data.value ??
-							(await queryClient.fetchQuery(globalSyncedOptionsQueryOptions()))
-						if (globalSyncedOptions.screenshots !== showAllScreenshots) {
-							const updatedGlobalSyncedOptions = await set_global_synced_option(
-								'screenshots',
-								showAllScreenshots,
-							)
-							queryClient.setQueryData(syncedOptionsKeys.global, updatedGlobalSyncedOptions)
-							await queryClient.invalidateQueries({ queryKey: screenshotKeys.all })
-						}
-					}
-
-					for (const [flag, value] of Object.entries(featureFlags)) {
-						if (settings.feature_flags[flag] !== value) {
-							settings.feature_flags[flag] = value
-							settingsChanged = true
-						}
-					}
-				}
-
-				if (settingsChanged) {
-					await setSettings(settings)
-					queryClient.setQueryData(appSettingsKeys.all, settings)
-				}
-			})
-			.catch(handleError)
-	},
-	{ immediate: true },
-)
-
-async function validateSession(sessionToken) {
-	try {
-		const response = await tauriFetch(`${config.labrinthBaseUrl}/v2/user`, {
-			method: 'GET',
-			headers: { ...relayHeaders, Authorization: sessionToken },
-			redirect: 'error',
-		})
-		if (response.status === 401) return false
-		return true
-	} catch {
-		return true
-	}
-}
-
-async function fetchCredentials() {
-	const hadSession = !!credentials.value?.session
-	const refreshId = ++credentialsRefreshId
-	credentials.value = undefined
-
-	const creds = await traceStartupStep('Read stored credentials', getCreds).catch(handleError)
-	if (refreshId !== credentialsRefreshId) return
-	if (!creds && hadSession) clearLiveNotifications()
-
-	if (creds && creds.user_id) {
-		if (
-			creds.session &&
-			!(await traceStartupStep('Validate stored session', () => validateSession(creds.session)))
-		) {
-			if (refreshId !== credentialsRefreshId) return
-
-			clearLiveNotifications()
-			await removeUser(creds.user_id).catch(handleError)
-			if (refreshId !== credentialsRefreshId) return
-
-			credentials.value = null
-			liveNotificationsEnabled = false
-			await fetchStoredModrinthAccounts()
-			return
-		}
-		creds.user = await traceStartupStep('Fetch signed-in user', () =>
-			get_user(creds.user_id, 'bypass'),
-		).catch(handleError)
-		if (refreshId !== credentialsRefreshId) return
-	}
-	credentials.value = creds ?? null
-	liveNotificationsEnabled = !!creds?.session
-	await traceStartupStep('Load stored account profiles', fetchStoredModrinthAccounts)
-}
-
-async function signIn(flow = 'sign-in', addAccount = false) {
-	try {
-		await login(flow, addAccount)
-		await fetchCredentials()
-	} catch (error) {
-		if (
-			typeof error === 'object' &&
-			typeof error['message'] === 'string' &&
-			error.message.includes('Login canceled')
-		) {
-			// user closed the login window
-		} else {
-			handleError(error)
-		}
-	}
-}
-
-async function requestSignIn(flow = 'sign-in', addAccount = false) {
-	await modrinthLoginModal.value?.showSigningIn(flow, addAccount)
-}
-
-async function requestModrinthAuth(flow = 'sign-in', addAccount = false) {
-	await signIn(flow, addAccount)
-	return !!credentials.value?.session
-}
-
-async function logOut() {
-	if (!credentials.value?.user) return
-	await completeAccountSwitch(() => logout())
-}
-
-async function fetchStoredModrinthAccounts() {
-	const all = (await getAllCreds().catch(handleError)) ?? []
-	const ids = all.map((account) => account.user_id)
-	const users = ids.length ? ((await get_user_many(ids).catch(handleError)) ?? []) : []
-	const usersById = new Map(users.map((user) => [user.id, user]))
-
-	storedModrinthAccounts.value = all.map((account) => ({
-		...account,
-		user: usersById.get(account.user_id) ?? {
-			id: account.user_id,
-			username: account.user_id,
-			avatar_url: null,
-			role: 'developer',
-		},
-	}))
-}
-
-const accountSwitcherAccounts = computed(() => {
-	const currentId = credentials.value?.session ? credentials.value.user_id : null
-
-	return storedModrinthAccounts.value.map((account) => ({
-		...account,
-		optionId: `account-${account.user_id}`,
-		current: account.user_id === currentId,
-	}))
-})
-
-const profileButtonTooltip = computed(() => {
-	if (credentials.value === undefined) return formatMessage(messages.loadingProfile)
-	if (credentials.value?.user) return formatMessage(messages.modrinthAccount)
-	return formatMessage(messages.signInToModrinthAccount)
-})
-
-const accountSwitcherOptions = computed(() => [
-	...accountSwitcherAccounts.value.map((account) => ({
-		id: account.optionId,
-		label: account.user.username,
-		selected: account.current,
-		action: () => switchModrinthAccount(account),
-		trailingAction: {
-			label: formatMessage(messages.removeAccount),
-			icon: XIcon,
-			color: 'red',
-			action: () => forgetModrinthAccount(account.user_id),
-		},
-	})),
-	{
-		type: 'divider',
-	},
-	{
-		id: 'add-account',
-		label: formatMessage(messages.addAccount),
-		icon: PlusIcon,
-		action: () => requestSignIn('sign-in', true),
-	},
-])
-
-const isSwitchingAccount = ref(false)
-
-async function persistAppearanceTheme(appearance) {
-	const selectedTheme = appearance.auto ? 'system' : appearance.theme
-	appTheme.applyAccountAppearance(appearance)
-	const settings = await getSettings()
-	if (settings.theme !== selectedTheme) {
-		settings.theme = selectedTheme
-		await setSettings(settings)
-	}
-}
-
-async function completeAccountSwitch(task) {
-	isSwitchingAccount.value = true
-	await nextTick()
-	try {
-		await task()
-		window.location.reload()
-	} catch (error) {
-		isSwitchingAccount.value = false
-		handleError(error)
-	}
-}
-
-async function switchModrinthAccount(account) {
-	if (account.current) return
-
-	const cached = getAccountAppearance(account.user_id)
-	if (cached) await persistAppearanceTheme(cached)
-	await nextTick()
-
-	await completeAccountSwitch(async () => {
-		await setActive(account.user_id)
-		if (cached) return
-
-		try {
-			const preferences = await get_user_preferences(account.user_id)
-			rememberAccountAppearance(account.user_id, preferences.appearance)
-			await persistAppearanceTheme(preferences.appearance)
-			await nextTick()
-		} catch {
-			// no saved appearance for this account
-		}
-	})
-}
-
-async function forgetModrinthAccount(userId) {
-	const isCurrent = credentials.value?.user_id === userId && !!credentials.value?.session
-	if (isCurrent) {
-		await completeAccountSwitch(() => removeUser(userId))
-		return
-	}
-
-	await removeUser(userId).catch(handleError)
-	await fetchStoredModrinthAccounts()
-}
-
-const modrinthAccountMenuOptions = computed(() => [
-	{
-		id: 'view-profile',
-		label: formatMessage(messages.viewProfile),
-		icon: UserIcon,
-		action: () => router.push(`/user/${encodeURIComponent(credentials.value.user.username)}`),
-	},
-	{
-		id: 'plus',
-		label: formatMessage(messages.upgradeToModrinthPlus),
-		icon: ArrowBigUpDashIcon,
-		type: 'link',
-		href: 'https://modrinth.plus?app',
-		target: '_blank',
-		tone: 'purple',
-		shown: !hasPlus.value,
-	},
-	{
-		id: 'add-friend',
-		label: formatMessage(messages.addFriend),
-		icon: UserPlusIcon,
-		action: () => friendsList.value?.showAddFriendModal(),
-	},
-	{
-		id: 'flags',
-		label: formatMessage(commonSettingsMessages.featureFlags),
-		icon: ToggleRightIcon,
-		shown: appSettings.devMode,
-		action: () => appSettingsModal.value?.showFeatureFlags(),
-	},
-	{
-		type: 'divider',
-	},
-	{
-		id: 'switch-account',
-		label: formatMessage(messages.switchAccount),
-		icon: ArrowLeftRightIcon,
-		type: 'submenu',
-		options: accountSwitcherOptions.value,
-	},
-	{
-		id: 'sign-out',
-		label: formatMessage(commonMessages.signOutButton),
-		icon: LogOutIcon,
-		tone: 'red',
-		action: () => logOut(),
-	},
-])
 
 onMounted(() => {
 	invoke('show_window')
@@ -1465,106 +813,9 @@ onMounted(() => {
 })
 
 const accounts = ref(null)
-const friendsList = ref(null)
 provide('accountsCard', accounts)
 
 useAppEvent('command', handleCommand, appEvents)
-useAppEvent('notification', handleLiveNotification, appEvents)
-
-async function markLiveNotificationRead(notification) {
-	try {
-		await tauriApiClient.labrinth.notifications_v2.markAsRead(notification.id)
-	} catch (error) {
-		if (error instanceof ModrinthApiError && error.statusCode === 404) {
-			console.warn(`notification ${notification.id} could not be marked as read`, error)
-			return
-		}
-		throw error
-	}
-}
-
-async function respondToServerInvite(notification, action) {
-	const serverId = notification.body?.server_id
-	if (typeof serverId !== 'string') {
-		throw new Error('Missing server ID for invite notification.')
-	}
-
-	await tauriApiClient.request(`/servers/${serverId}/invites/${action}`, {
-		api: 'archon',
-		version: 1,
-		method: 'POST',
-	})
-	await markLiveNotificationRead(notification)
-
-	return serverId
-}
-
-async function acceptServerInviteNotification(notification) {
-	try {
-		const serverId = await respondToServerInvite(notification, 'accept')
-		await router.push(`/hosting/manage/${encodeURIComponent(serverId)}`)
-		queryClient.invalidateQueries({ queryKey: ['servers'] })
-	} catch (error) {
-		handleError(error)
-	}
-}
-
-async function declineServerInviteNotification(notification) {
-	try {
-		await respondToServerInvite(notification, 'decline')
-	} catch (error) {
-		handleError(error)
-	}
-}
-
-function openServerInviteInviterProfile(inviterName) {
-	if (!inviterName) return
-	void router.push(`/user/${encodeURIComponent(inviterName)}`)
-}
-
-async function handleLiveNotification(notification) {
-	if (!liveNotificationsEnabled || !notification?.body || notification.read) return
-	if (await sharedInstanceInviteHandler.value?.handleNotification(notification)) return
-
-	if (notification.body.type === 'server_invite') {
-		if (displayedServerInviteNotifications.has(notification.id)) return
-
-		const generation = liveNotificationGeneration
-		displayedServerInviteNotifications.add(notification.id)
-
-		const serverName =
-			typeof notification.body.server_name === 'string' ? notification.body.server_name : 'a server'
-		const inviterId = notification.body.invited_by
-		const invitedBy =
-			typeof inviterId === 'string' ? await get_user(inviterId, 'bypass').catch(() => null) : null
-		if (generation !== liveNotificationGeneration) return
-
-		const popupNotification = addPopupNotification({
-			contentType: 'toast',
-			title: serverName,
-			type: 'server-invite',
-			actorName: invitedBy?.username ?? null,
-			actorAvatarUrl: invitedBy?.avatar_url ?? null,
-			entityName: serverName,
-			autoCloseMs: null,
-			onAccept: () => acceptServerInviteNotification(notification),
-			onDecline: () => declineServerInviteNotification(notification),
-			onOpenActor: () => openServerInviteInviterProfile(invitedBy?.username ?? null),
-		})
-		serverInvitePopupNotificationIds.add(popupNotification.id)
-	}
-}
-
-function clearLiveNotifications() {
-	liveNotificationGeneration++
-	liveNotificationsEnabled = false
-	for (const id of serverInvitePopupNotificationIds) {
-		popupNotificationManager.removeNotification(id)
-	}
-	displayedServerInviteNotifications.clear()
-	serverInvitePopupNotificationIds.clear()
-	sharedInstanceInviteHandler.value?.clearNotifications()
-}
 
 async function handleCommand(e) {
 	if (!e) return
@@ -1600,8 +851,6 @@ async function handleCommand(e) {
 		} else {
 			await run(e.id).catch(handleError)
 		}
-	} else if (e.event === 'InstallSharedInstanceInvite') {
-		await sharedInstanceInviteHandler.value?.installFromInviteId(e.invite_id)
 	} else if (e.event === 'InstallServer') {
 		await router.push(`/project/${e.id}`)
 		await playServerProject(e.id).catch(handleError)
@@ -1614,7 +863,7 @@ async function handleCommand(e) {
 				})
 				.catch(handleError)
 		}
-	} else {
+	} else if (e.event === 'InstallMod' || e.event === 'InstallModpack') {
 		await contentInstall
 			.install(e.id, null, null, 'URLConfirmModal', undefined, undefined, { showProjectInfo: true })
 			.catch(handleError)
@@ -1853,7 +1102,7 @@ async function checkLinuxUpdates() {
 	try {
 		const [response, currentVersion] = await Promise.all([
 			fetch(`${config.relayBaseUrl}/updates/latest`, { headers: relayHeaders }),
-			getVersion(),
+			appVersion,
 		])
 		const updates = await response.json()
 		const latestVersion = updates?.version
@@ -2037,7 +1286,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 	<TooltipDirective />
 	<SplashScreen v-if="!stateFailed" ref="splashScreen" data-tauri-drag-region />
 	<div id="teleports"></div>
-	<AccountSwitchOverlay :show="isSwitchingAccount" />
 	<div
 		v-if="stateInitialized"
 		class="app-grid-layout relative"
@@ -2097,10 +1345,8 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 			<NavButton
 				v-tooltip.right="formatMessage(commonMessages.discoverContentLabel)"
 				to="/browse/modpack"
-				:is-primary="() => route.path.startsWith('/browse') && !route.query.i && !route.query.sid"
-				:is-subpage="
-					(route) => route.path.startsWith('/project') && !route.query.i && !route.query.sid
-				"
+				:is-primary="() => route.path.startsWith('/browse') && !route.query.i"
+				:is-subpage="(route) => route.path.startsWith('/project') && !route.query.i"
 			>
 				<CompassIcon />
 			</NavButton>
@@ -2117,18 +1363,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 				to="/screenshots"
 			>
 				<ImageIcon />
-			</NavButton>
-			<NavButton
-				v-tooltip.right="formatMessage(messages.modrinthHosting)"
-				to="/hosting/manage"
-				:is-primary="(r) => r.path === '/hosting/manage' || r.path === '/hosting/manage/'"
-				:is-subpage="
-					(r) =>
-						(r.path.startsWith('/hosting/manage/') && r.path !== '/hosting/manage/') ||
-						((r.path.startsWith('/browse') || r.path.startsWith('/project')) && r.query.sid)
-				"
-			>
-				<ServerStackIcon />
 			</NavButton>
 			<suspense>
 				<QuickInstanceSwitcher>
@@ -2182,15 +1416,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 				<Breadcrumbs />
 			</div>
 			<section data-tauri-drag-region class="flex shrink-0 ml-auto items-center">
-				<IconButton
-					v-if="hostingRouteActive"
-					type="quiet"
-					:label="formatMessage(messages.hostingSupport)"
-					class="mr-3"
-					@click="openUrl('https://support.modrinth.com')"
-				>
-					<MessageIcon />
-				</IconButton>
 				<IconButton
 					v-if="!forceSidebar && appSettings.toggleSidebar"
 					:type="sidebarToggled ? 'base' : 'quiet'"
@@ -2253,16 +1478,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 					v-html="renderString(criticalErrorMessage.body ?? '')"
 				></div>
 			</Admonition>
-			<Admonition
-				v-if="authUnreachable"
-				type="warning"
-				:header="formatMessage(messages.authUnreachableHeader)"
-				class="m-6 mb-0"
-			>
-				{{ formatMessage(messages.authUnreachableBody) }}
-			</Admonition>
-			<HostingUpdateRequired v-if="hostingUpdateRequired" />
-			<RouterView v-else v-slot="{ Component }">
+			<RouterView v-slot="{ Component }">
 				<template v-if="Component">
 					<Suspense @pending="onSuspensePending" @resolve="onSuspenseResolve">
 						<component :is="Component"></component>
@@ -2272,12 +1488,10 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 		</div>
 		<div
 			class="app-sidebar mt-px shrink-0 flex flex-col border-0 border-l-[1px] border-[--brand-gradient-border] border-solid"
-			:class="{ 'has-plus': hasPlus }"
 		>
 			<div
 				v-overlay-scrollbars="sidebarOverlayScrollbarsOptions"
 				class="app-sidebar-scrollable flex-grow shrink relative"
-				:class="{ 'pb-12': !hasPlus }"
 				data-overlayscrollbars-initialize
 			>
 				<OnboardingChecklist
@@ -2294,14 +1508,11 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 							<AccountsCard ref="accounts" @open="sidebarToggled = true" />
 						</suspense>
 					</div>
-					<PrideFundraiserBanner
-						v-if="prideFundraiserEnabled"
-						class="p-4 border-0 border-b-[1px] border-[--brand-gradient-border] border-solid"
-					/>
 				</div>
 			</div>
 		</div>
 	</div>
+	<LauncherVersion :version="appVersion" />
 	<I18nDebugPanel />
 	<NotificationPanel :has-sidebar="sidebarVisible" />
 	<PopupNotificationPanel :has-sidebar="sidebarVisible" />
@@ -2353,7 +1564,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 		@create-anyway="handleContentInstallModpackDuplicateCreateAnyway"
 		@go-to-instance="handleContentInstallModpackDuplicateGoToInstance"
 	/>
-	<SharedInstanceInviteHandler ref="sharedInstanceInviteHandler" />
 	<InstallToPlayModal ref="installToPlayModal" :show-external-warnings="false" />
 	<UpdateToPlayModal ref="updateToPlayModal" :show-external-warnings="false" />
 </template>
@@ -2437,21 +1647,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 	--surface-5: var(--brand-gradient-border);
 	--color-divider: var(--brand-gradient-border);
 	--color-divider-dark: var(--brand-gradient-border);
-}
-
-.app-sidebar::after {
-	content: '';
-	position: absolute;
-	bottom: 250px;
-	left: 0;
-	right: 0;
-	height: 5rem;
-	background: var(--brand-gradient-fade-out-color);
-	pointer-events: none;
-}
-
-.app-sidebar.has-plus::after {
-	display: none;
 }
 
 .disable-advanced-rendering {

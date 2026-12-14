@@ -8,13 +8,13 @@
 	>
 		<div v-if="requiredContentProject" class="flex w-full flex-col gap-6">
 			<p class="m-0 text-primary">
-				{{ formatMessage(messages.inviteWarning) }}
+				{{ formatMessage(messages.serverContentWarning) }}
 			</p>
 
 			<div class="flex flex-col gap-2.5">
 				<div class="flex items-center justify-between">
 					<span class="font-semibold text-contrast">
-						{{ formatMessage(messages.sharedInstance) }}
+						{{ formatMessage(messages.serverContent) }}
 					</span>
 
 					<Button type="quiet" @click="openViewContents">
@@ -109,33 +109,26 @@
 				{{ formatMessage(messages.reviewedFiles) }}
 			</p>
 
-			<div class="flex w-full items-center justify-between gap-2">
-				<Button type="quiet" color="red" @click="handleReport">
-					<ReportIcon />
-					{{ formatMessage(commonMessages.reportButton) }}
-				</Button>
-
-				<div class="flex items-center gap-2">
-					<template v-if="hasExternalFiles">
-						<Button type="quiet" color="orange" @click="handleAccept">
-							{{ formatMessage(messages.installAnyway) }}
-						</Button>
-						<Button type="colored" color="brand" @click="handleDecline">
-							<BanIcon />
-							{{ formatMessage(messages.dontInstall) }}
-						</Button>
-					</template>
-					<template v-else>
-						<Button @click="handleDecline">
-							<XIcon />
-							{{ formatMessage(commonMessages.cancelButton) }}
-						</Button>
-						<Button type="colored" color="brand" @click="handleAccept">
-							<DownloadIcon />
-							{{ formatMessage(messages.installButton) }}
-						</Button>
-					</template>
-				</div>
+			<div class="flex w-full items-center justify-end gap-2">
+				<template v-if="hasExternalFiles">
+					<Button type="quiet" color="orange" @click="handleAccept">
+						{{ formatMessage(messages.installAnyway) }}
+					</Button>
+					<Button type="colored" color="brand" @click="handleDecline">
+						<BanIcon />
+						{{ formatMessage(messages.dontInstall) }}
+					</Button>
+				</template>
+				<template v-else>
+					<Button @click="handleDecline">
+						<XIcon />
+						{{ formatMessage(commonMessages.cancelButton) }}
+					</Button>
+					<Button type="colored" color="brand" @click="handleAccept">
+						<DownloadIcon />
+						{{ formatMessage(messages.installButton) }}
+					</Button>
+				</template>
 			</div>
 		</div>
 	</NewModal>
@@ -150,7 +143,7 @@
 
 <script setup lang="ts">
 import type { Labrinth } from '@modrinth/api-client'
-import { BanIcon, DownloadIcon, EyeIcon, ReportIcon, XIcon } from '@modrinth/assets'
+import { BanIcon, DownloadIcon, EyeIcon, XIcon } from '@modrinth/assets'
 import { Button } from '@modrinth/ui'
 import {
 	Admonition,
@@ -166,7 +159,6 @@ import {
 	useScrollIndicator,
 	useVIntl,
 } from '@modrinth/ui'
-import { openUrl } from '@tauri-apps/plugin-opener'
 import { computed, nextTick, ref } from 'vue'
 
 import { get_project, get_project_many, get_version, get_version_many } from '@/helpers/cache.js'
@@ -260,12 +252,6 @@ async function handleAccept() {
 
 function handleDecline() {
 	hide()
-}
-
-function handleReport() {
-	if (project.value?.id) {
-		openUrl(`https://modrinth.com/report?item=project&itemID=${project.value.id}`)
-	}
 }
 
 const managedContentModal = ref<InstanceType<typeof ManagedContentModal>>()
@@ -369,14 +355,13 @@ const messages = defineMessages({
 		id: 'app.modal.install-to-play.header',
 		defaultMessage: 'Install to play',
 	},
-	inviteWarning: {
-		id: 'app.modal.install-to-play.invite-warning',
-		defaultMessage:
-			'This invite was created by another Modrinth user, not Modrinth. Only accept invites from people you trust.',
+	serverContentWarning: {
+		id: 'app.modal.install-to-play.server-content-warning',
+		defaultMessage: 'This server requires additional content. Only install files from sources you trust.',
 	},
-	sharedInstance: {
-		id: 'app.modal.install-to-play.shared-instance',
-		defaultMessage: 'Shared instance',
+	serverContent: {
+		id: 'app.modal.install-to-play.server-content',
+		defaultMessage: 'Required server content',
 	},
 	modCount: {
 		id: 'app.modal.install-to-play.mod-count',

@@ -106,14 +106,6 @@
 							>
 								<PlusIcon />
 							</IconButton>
-							<TeleportOverflowMenu
-								type="quiet"
-								size="xl"
-								:label="formatMessage(messages.moreOptions)"
-								:options="serverProjectHeaderMoreActions"
-							>
-								<MoreVerticalIcon />
-							</TeleportOverflowMenu>
 						</template>
 						<template v-else>
 							<Button
@@ -160,15 +152,16 @@
 													: formatMessage(commonMessages.installButton)
 								}}
 							</Button>
-							<TeleportOverflowMenu
-								type="quiet"
-								size="xl"
-								:label="formatMessage(messages.moreOptions)"
-								:options="projectHeaderMoreActions"
-							>
-								<MoreVerticalIcon />
-							</TeleportOverflowMenu>
 						</template>
+						<IconButton
+							v-tooltip="formatMessage(commonMessages.openInModrinthButton)"
+							:label="formatMessage(commonMessages.openInModrinthButton)"
+							size="xl"
+							native-type="button"
+							@click="openProjectInBrowser"
+						>
+							<ExternalIcon />
+						</IconButton>
 					</template>
 				</ProjectPageHeader>
 				<NavTabs
@@ -236,17 +229,13 @@
 
 <script setup>
 import {
-	BookmarkIcon,
 	CheckIcon,
 	ClipboardCopyIcon,
 	DownloadIcon,
 	ExternalIcon,
 	GlobeIcon,
-	HeartIcon,
-	MoreVerticalIcon,
 	PlayIcon,
 	PlusIcon,
-	ReportIcon,
 	SpinnerIcon,
 	StopCircleIcon,
 } from '@modrinth/assets'
@@ -271,7 +260,6 @@ import {
 	ProjectSidebarTags,
 	requestInstall,
 	SelectedProjectsFloatingBar,
-	TeleportOverflowMenu,
 	useVIntl,
 } from '@modrinth/ui'
 import { useQueryClient } from '@tanstack/vue-query'
@@ -346,7 +334,6 @@ const appSettings = useAppSettings()
 const { formatMessage } = useVIntl()
 
 const messages = defineMessages({
-	moreOptions: { id: 'app.project.more-options', defaultMessage: 'More options' },
 	projectActionsLabel: { id: 'app.project.actions.label', defaultMessage: 'Project actions' },
 	descriptionTab: { id: 'app.project.tab.description', defaultMessage: 'Description' },
 	versionsTab: { id: 'app.project.tab.versions', defaultMessage: 'Versions' },
@@ -355,7 +342,6 @@ const messages = defineMessages({
 		id: 'app.project.load-error',
 		defaultMessage: 'Project data could not be loaded.',
 	},
-	comingSoon: { id: 'app.project.coming-soon', defaultMessage: 'Coming soon' },
 	backToBrowse: {
 		id: 'app.project.install-context.back-to-browse',
 		defaultMessage: 'Back to discover',
@@ -585,58 +571,6 @@ const installButtonIcon = computed(() => {
 const installButtonIconClass = computed(() =>
 	installButtonLoading.value && !installButtonInstalled.value ? 'animate-spin' : undefined,
 )
-const serverProjectHeaderMoreActions = computed(() => [
-	{
-		id: 'open-in-browser',
-		label: formatMessage(commonMessages.openInModrinthButton),
-		icon: ExternalIcon,
-		action: openProjectInBrowser,
-	},
-	{
-		type: 'divider',
-	},
-	{
-		id: 'report',
-		label: formatMessage(commonMessages.reportButton),
-		icon: ReportIcon,
-		tone: 'red',
-		action: reportProject,
-	},
-])
-const projectHeaderMoreActions = computed(() => [
-	{
-		id: 'follow',
-		label: formatMessage(commonMessages.followButton),
-		icon: HeartIcon,
-		disabled: true,
-		tooltip: formatMessage(messages.comingSoon),
-		action: () => {},
-	},
-	{
-		id: 'save',
-		label: formatMessage(commonMessages.saveButton),
-		icon: BookmarkIcon,
-		disabled: true,
-		tooltip: formatMessage(messages.comingSoon),
-		action: () => {},
-	},
-	{
-		id: 'open-in-browser',
-		label: formatMessage(commonMessages.openInModrinthButton),
-		icon: ExternalIcon,
-		action: openProjectInBrowser,
-	},
-	{
-		type: 'divider',
-	},
-	{
-		id: 'report',
-		label: formatMessage(commonMessages.reportButton),
-		icon: ReportIcon,
-		tone: 'red',
-		action: reportProject,
-	},
-])
 const projectSearchUrl = computed(
 	() => `/browse/${isServerProject.value ? 'server' : data.value?.project_type}`,
 )
@@ -689,11 +623,6 @@ function openProjectInBrowser() {
 	if (!data.value) return
 	const type = isServerProject.value ? 'project' : data.value.project_type
 	void openUrl(`https://modrinth.com/${type}/${data.value.slug}`)
-}
-
-function reportProject() {
-	if (!data.value) return
-	void openUrl(`https://modrinth.com/report?item=project&itemID=${data.value.id}`)
 }
 
 async function fetchProjectData() {

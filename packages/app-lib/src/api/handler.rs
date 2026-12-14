@@ -30,25 +30,11 @@ pub async fn handle_url(sublink: &str) -> crate::Result<CommandPayload> {
         Some(("server", id)) => {
             CommandPayload::InstallServer { id: id.to_string() }
         }
-        // /share/{invite_id}
-        Some(("share", raw)) => {
-            let (raw, _) = raw.split_once('?').unwrap_or((raw, ""));
-
-            match decode(raw) {
-                Ok(decoded) => CommandPayload::InstallSharedInstanceInvite {
-                    invite_id: decoded.to_string(),
-                },
-                Err(e) => {
-                    emit_warning(&format!(
-                        "Invalid UTF-8 in shared instance invite path: {e}"
-                    ))
-                    .await?;
-                    return Err(crate::ErrorKind::InputError(format!(
-                        "Invalid UTF-8 in shared instance invite path: {e}"
-                    ))
-                    .into());
-                }
-            }
+        Some(("share", _)) => {
+            return Err(crate::ErrorKind::InputError(
+                crate::api::ACCOUNT_DISABLED.to_owned(),
+            )
+            .into());
         }
         // /launch/instance/{id}   -    Launches an instance
         Some(("launch", rest)) if rest.starts_with("instance/") => {
@@ -150,4 +136,20 @@ pub async fn parse_and_emit_command(command_string: &str) -> crate::Result<()> {
     let command = parse_command(command_string).await?;
     emit_command(command).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CommandPayload, parse_command};
+
+    #[tokio::test]
+    async fn reject_invites_without_affecting_public_and_local_deep_links() {
+        assert!(parse_command("modbridge://share/invite").await.is_err());
+        assert!(parse_command("modrinth://share/invite").await.is_err());
+        assert!(matches!(parse_command("modbridge://mod/project").await,
+            Ok(CommandPayload::InstallMod { .. })));
+        assert!(matches!(parse_command("modbridge://launch/instance/local").await,
+            Ok(CommandPayload::LaunchInstance { .. })));
+        assert!(!crate::instance::can_active_user_use_shared_instances().await.unwrap());
+    }
 }

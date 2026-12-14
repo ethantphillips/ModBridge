@@ -104,20 +104,6 @@ pub async fn edit_generated_icon_if_empty(
         return Ok(None);
     }
 
-    if let Err(error) = super::shared::sync_shared_instance_icon(
-        instance_id,
-        Some(&icon_path),
-        &state,
-    )
-    .await
-    {
-        tracing::warn!(
-            instance_id,
-            error = %error,
-            "Failed to sync shared instance icon"
-        );
-    }
-
     emit_instance(&instance.id, InstancePayloadType::Edited).await?;
 
     Ok(Some(icon_path))
@@ -281,27 +267,13 @@ async fn apply_instance_icon(
     crate::state::edit_instance(
         instance_id,
         EditInstance {
-            icon_path: Some(icon_path.clone()),
+            icon_path: Some(icon_path),
             icon_config: Some(icon_config),
             ..EditInstance::default()
         },
         &state.pool,
     )
     .await?;
-
-    if let Err(error) = super::shared::sync_shared_instance_icon(
-        instance_id,
-        icon_path.as_deref(),
-        state,
-    )
-    .await
-    {
-        tracing::warn!(
-            instance_id,
-            error = %error,
-            "Failed to sync shared instance icon"
-        );
-    }
 
     emit_instance(&instance.id, InstancePayloadType::Edited).await?;
 

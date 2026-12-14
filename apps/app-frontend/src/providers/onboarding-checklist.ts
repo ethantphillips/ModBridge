@@ -8,7 +8,6 @@ import type { AppEvents } from '@/providers/app-events'
 export interface OnboardingChecklistContext {
 	hasCreatedInstance: ComputedRef<boolean>
 	hasLoggedIntoMinecraft: ComputedRef<boolean>
-	hasLoggedIntoModrinth: ComputedRef<boolean>
 	isReady: ComputedRef<boolean>
 	showChecklist: ComputedRef<boolean>
 }
@@ -28,7 +27,6 @@ export function setupOnboardingChecklistProvider(
 	const context: OnboardingChecklistContext = {
 		hasCreatedInstance: computed(() => checklist.value?.has_created_instance ?? false),
 		hasLoggedIntoMinecraft: computed(() => checklist.value?.has_logged_into_minecraft ?? false),
-		hasLoggedIntoModrinth: computed(() => true),
 		isReady: computed(() => checklist.value !== undefined),
 		showChecklist: computed(() => checklist.value?.show_checklist ?? false),
 	}

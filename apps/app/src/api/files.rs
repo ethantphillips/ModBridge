@@ -102,7 +102,6 @@ fn relay_download_client(relay_base: &str) -> Result<reqwest::Client> {
 			"Invalid Relay URL".to_string(),
 		))
 	})?;
-	let relay_path = relay_base.path().trim_end_matches('/').to_string();
 	let loopback = relay_base.host_str().is_some_and(|host| {
 		host == "localhost"
 			|| host
@@ -110,19 +109,12 @@ fn relay_download_client(relay_base: &str) -> Result<reqwest::Client> {
 				.is_ok_and(|ip| ip.is_loopback())
 	});
 	let redirect = reqwest::redirect::Policy::custom(move |attempt| {
-		let path = attempt.url().path();
 		if attempt.previous().len() >= 10 {
 			attempt.error("Too many Relay download redirects")
-		} else if attempt.url().origin() == relay_base.origin()
-			&& (relay_path.is_empty()
-				|| path == relay_path
-				|| path.starts_with(&format!("{relay_path}/")))
-			&& attempt.url().username().is_empty()
-			&& attempt.url().password().is_none()
-		{
+		} else if theseus::allows_relay_redirect(attempt.url(), &relay_base) {
 			attempt.follow()
 		} else {
-			attempt.error("Download redirected outside Relay")
+			attempt.error("Download redirected to an unsupported destination")
 		}
 	});
 	let mut builder = reqwest::Client::builder()

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Labrinth } from '@modrinth/api-client'
-import { ChevronRightIcon, InfoIcon, Settings2Icon, UsersIcon, WrenchIcon } from '@modrinth/assets'
+import { ChevronRightIcon, InfoIcon, Settings2Icon, WrenchIcon } from '@modrinth/assets'
 import {
 	Avatar,
 	commonMessages,
@@ -22,7 +22,6 @@ import type { GameInstance } from '@/helpers/types'
 import GeneralSettings from './general-settings.vue'
 import InstallationSettings from './installation-settings.vue'
 import { provideInstanceSettings } from './instance-settings-context.ts'
-import SharingSettings from './sharing-settings.vue'
 import SyncedOptionsSettings from './synced-options-settings.vue'
 
 const { formatMessage } = useVIntl()
@@ -79,7 +78,7 @@ watch(
 	{ immediate: true },
 )
 
-const tabs = computed<TabbedModalTab[]>(() => [
+const tabs: TabbedModalTab[] = [
 	{
 		name: defineMessage({
 			id: 'instance.settings.tabs.general',
@@ -104,16 +103,7 @@ const tabs = computed<TabbedModalTab[]>(() => [
 		icon: Settings2Icon,
 		content: SyncedOptionsSettings,
 	},
-	{
-		name: defineMessage({
-			id: 'instance.settings.tabs.sharing',
-			defaultMessage: 'Sharing',
-		}),
-		icon: UsersIcon,
-		content: SharingSettings,
-		shown: props.instance.shared_instance?.role === 'owner' && !props.instance.quarantined,
-	},
-])
+]
 
 function getSupportedModpackLoaders() {
 	return get_loaders().then((value: PlatformTag[]) =>
@@ -162,7 +152,7 @@ function show(tabIndex?: number) {
 		})
 	}
 	tabbedModal.value?.show()
-	if (tabIndex !== undefined) {
+	if (tabIndex !== undefined && tabs[tabIndex]) {
 		nextTick(() => tabbedModal.value?.setTab(tabIndex))
 	}
 }

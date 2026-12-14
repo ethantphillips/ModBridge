@@ -31,7 +31,7 @@ pub use state::State;
 pub use util::fetch::DownloadReason;
 pub use util::relay::{
 	RelayRoutingError, get_relay_base_url, get_relay_token, get_update_base_url,
-	is_relay_url, route_url_through_relay,
+	allows_relay_redirect, is_relay_url, route_url_through_relay,
 };
 
 pub fn launcher_user_agent() -> String {

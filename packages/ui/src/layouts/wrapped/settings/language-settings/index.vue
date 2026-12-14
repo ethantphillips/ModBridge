@@ -50,7 +50,7 @@ const props = defineProps<{
 
 const { formatMessage } = useVIntl()
 const { locale, setLocale } = injectI18n()
-const { preferences, updatePreferences } = injectUserPreferences()
+const accountPreferences = injectUserPreferences(null)
 const platform = computed(() =>
 	formatMessage(
 		props.product === 'app'
@@ -64,7 +64,7 @@ let localeChangeQueue = Promise.resolve()
 const { saved, current, changes, saving, hasChanges, reset, save } = useSavable(
 	() => ({ locale: persistedLocale.value }),
 	async () => {
-		await updatePreferences({ localization: { locale: current.value.locale } })
+		await accountPreferences?.updatePreferences({ localization: { locale: current.value.locale } })
 		await queueLocaleChange(current.value.locale, true)
 		await props.persistLocale?.(current.value.locale)
 		persistedLocale.value = current.value.locale
@@ -96,7 +96,7 @@ async function saveLanguageSettings(): Promise<void> {
 }
 
 watch(
-	preferences,
+	() => accountPreferences?.preferences.value,
 	(value) => {
 		if (!value || hasChanges.value) return
 		persistedLocale.value = value.localization.locale

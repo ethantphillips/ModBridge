@@ -16,7 +16,6 @@ pub struct OnboardingChecklist {
 pub(crate) enum OnboardingChecklistItem {
     CreatedInstance,
     LoggedIntoMinecraft,
-    LoggedIntoModrinth,
 }
 
 pub(crate) async fn get_onboarding_checklist(
@@ -40,7 +39,8 @@ pub(crate) async fn get_onboarding_checklist(
         has_created_instance: row.has_created_instance == 1,
         has_logged_into_minecraft: row.has_logged_into_minecraft == 1,
         has_logged_into_modrinth: row.has_logged_into_modrinth == 1,
-        show_checklist: row.show_checklist == 1,
+        show_checklist: row.show_checklist == 1
+            && (row.has_created_instance != 1 || row.has_logged_into_minecraft != 1),
     })
 }
 
@@ -71,24 +71,13 @@ pub(crate) async fn mark_onboarding_checklist_item(
             .execute(pool)
             .await?
         }
-        OnboardingChecklistItem::LoggedIntoModrinth => {
-            sqlx::query!(
-                "
-                UPDATE onboarding_checklist
-                SET has_logged_into_modrinth = TRUE
-                WHERE id = 0 AND has_logged_into_modrinth = FALSE
-                ",
-            )
-            .execute(pool)
-            .await?
-        }
     };
 
     if result.rows_affected() == 0 {
         return Ok(None);
     }
 
-    sqlx::query!(
+    sqlx::query(
         "
         UPDATE onboarding_checklist
         SET show_checklist = FALSE
@@ -96,11 +85,36 @@ pub(crate) async fn mark_onboarding_checklist_item(
             AND show_checklist = TRUE
             AND has_created_instance = TRUE
             AND has_logged_into_minecraft = TRUE
-            AND has_logged_into_modrinth = TRUE
         "
     )
     .execute(pool)
     .await?;
 
     Ok(Some(get_onboarding_checklist(pool).await?))
+}
+
+#[tokio::test]
+async fn onboarding_completes_without_modrinth_login() {
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    sqlx::query(
+        "CREATE TABLE onboarding_checklist (
+            id INTEGER PRIMARY KEY,
+            has_created_instance INTEGER,
+            has_logged_into_minecraft INTEGER,
+            has_logged_into_modrinth INTEGER,
+            show_checklist INTEGER
+        )",
+    ).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO onboarding_checklist VALUES (0, 1, 0, 0, 1)")
+        .execute(&pool).await.unwrap();
+    assert!(get_onboarding_checklist(&pool).await.unwrap().show_checklist);
+    let finished = mark_onboarding_checklist_item(
+        OnboardingChecklistItem::LoggedIntoMinecraft,
+        &pool,
+    ).await.unwrap().unwrap();
+    assert!(!finished.show_checklist);
+    assert!(!finished.has_logged_into_modrinth);
+    sqlx::query("UPDATE onboarding_checklist SET show_checklist = 1")
+        .execute(&pool).await.unwrap();
+    assert!(!get_onboarding_checklist(&pool).await.unwrap().show_checklist);
 }

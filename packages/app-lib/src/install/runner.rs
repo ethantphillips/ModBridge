@@ -1,7 +1,7 @@
 use super::events::{InstallProgressReporter, emit_install_job};
 use super::model::{
     InstallCleanup, InstallErrorContext, InstallErrorView, InstallJobDisplay,
-    InstallJobEventKind, InstallJobSnapshot, InstallJobState, InstallJobStatus,
+    InstallJobEventKind, InstallJobKind, InstallJobSnapshot, InstallJobState, InstallJobStatus,
     InstallPhaseDetails, InstallPhaseId, InstallPostInstallEdit,
     InstallProgress, InstallRequest, InstallRollbackState, InstallTarget,
     SharedInstanceInstallData,
@@ -183,6 +183,7 @@ pub async fn retry_job(job_id: Uuid) -> crate::Result<InstallJobSnapshot> {
     let _admission = INSTALL_ADMISSION.lock().await;
     let state = State::get().await?;
     let mut job = store::get_required(job_id, &state).await?;
+    ensure_install_supported(job.state.request.kind())?;
 
     if !matches!(
         job.status,
@@ -403,7 +404,19 @@ pub async fn dismiss_job(job_id: Uuid) -> crate::Result<()> {
     store::dismiss(job_id, &state).await
 }
 
+// Check persisted jobs before retry cleanup or creation of a local instance.
+fn ensure_install_supported(kind: InstallJobKind) -> crate::Result<()> {
+    if matches!(
+        kind,
+        InstallJobKind::CreateSharedInstance | InstallJobKind::UpdateSharedInstance
+    ) {
+        return Err(ErrorKind::InputError(crate::api::ACCOUNT_DISABLED.to_owned()).into());
+    }
+    Ok(())
+}
+
 async fn start(request: InstallRequest) -> crate::Result<InstallJobSnapshot> {
+    ensure_install_supported(request.kind())?;
     let _admission = INSTALL_ADMISSION.lock().await;
     let mut target_guard = reserve_target(&request.target())?;
     let state = State::get().await?;
@@ -1742,5 +1755,18 @@ pub(super) fn modpack_details(
             version_id: None,
             title: None,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{InstallJobKind, ensure_install_supported};
+
+    #[test]
+    fn shared_installs_and_retries_stay_disabled() {
+        assert!(ensure_install_supported(InstallJobKind::CreateSharedInstance).is_err());
+        assert!(ensure_install_supported(InstallJobKind::UpdateSharedInstance).is_err());
+        assert!(ensure_install_supported(InstallJobKind::InstallExistingInstance).is_ok());
+        assert!(ensure_install_supported(InstallJobKind::CreateModpackInstance).is_ok());
     }
 }

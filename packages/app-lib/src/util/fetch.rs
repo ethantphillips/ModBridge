@@ -358,21 +358,6 @@ pub static REQWEST_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .expect("client configuration should be valid")
 });
 
-pub static INSECURE_NO_TIMEOUT_REQWEST_CLIENT: LazyLock<reqwest::Client> =
-    LazyLock::new(|| {
-        reqwest_client_builder()
-            .build()
-            .expect("client configuration should be valid")
-    });
-
-pub static NO_TIMEOUT_REQWEST_CLIENT: LazyLock<reqwest::Client> =
-    LazyLock::new(|| {
-        reqwest_client_builder()
-            .https_only(true)
-            .build()
-            .expect("client configuration should be valid")
-    });
-
 const FETCH_ATTEMPTS: usize = 2;
 
 pub type FetchProgressFn<'a> = dyn FnMut(
@@ -523,28 +508,6 @@ pub async fn fetch_file(
         FetchBody::File(file) => Ok(file),
         FetchBody::Memory(_) => unreachable!("requested a file download"),
     }
-}
-
-pub async fn fetch_file_mirrors(
-    mirrors: &[&str],
-    sha1: Option<&str>,
-    download_meta: Option<&DownloadMeta>,
-    uri_path: Option<&'static str>,
-    semaphore: &FetchSemaphore,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    progress: Option<&mut FetchProgressFn<'_>>,
-) -> crate::Result<DownloadedFile> {
-    fetch_file_mirrors_in(
-        mirrors,
-        sha1,
-        download_meta,
-        uri_path,
-        semaphore,
-        exec,
-        progress,
-        None,
-    )
-    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -805,35 +768,6 @@ pub async fn fetch_advanced(
     .await
 }
 
-#[tracing::instrument(skip(body, semaphore))]
-#[allow(clippy::too_many_arguments)]
-pub async fn fetch_advanced_bytes(
-    method: Method,
-    url: &str,
-    body: Bytes,
-    header: Option<(&str, &str)>,
-    uri_path: Option<&'static str>,
-    semaphore: &FetchSemaphore,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-) -> crate::Result<Bytes> {
-    fetch_advanced_with_client_and_progress(
-        method,
-        url,
-        None,
-        None,
-        Some(body),
-        header,
-        None,
-        None,
-        uri_path,
-        semaphore,
-        exec,
-        &INSECURE_REQWEST_CLIENT,
-        None,
-    )
-    .await
-}
-
 #[tracing::instrument(skip(json_body, semaphore, progress))]
 #[allow(clippy::too_many_arguments)]
 pub async fn fetch_advanced_with_progress(
@@ -955,7 +889,7 @@ async fn fetch_advanced_with_target(
     loading_bar: Option<(&LoadingBarId, f64)>,
     uri_path: Option<&'static str>,
     semaphore: &FetchSemaphore,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    _exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     client: &reqwest::Client,
     mut progress: Option<&mut FetchProgressFn<'_>>,
     to_file: bool,
@@ -965,18 +899,15 @@ async fn fetch_advanced_with_target(
         crate::install::control::download_step(semaphore.0.acquire()).await??;
 
 	let modrinth_route = super::relay::modrinth_route(url);
+	if modrinth_route.is_some()
+		&& header.is_some_and(|(name, _)| {
+			name.eq_ignore_ascii_case("authorization") || name.eq_ignore_ascii_case("cookie")
+		})
+	{
+		return Err(super::relay::RelayRoutingError::AccountDisabled.into());
+	}
 	let is_api_url = modrinth_route == Some(super::relay::ModrinthRoute::Api);
     let fence_key = if is_api_url { uri_path } else { None };
-
-    let creds = if header
-        .as_ref()
-        .is_none_or(|x| &*x.0.to_lowercase() != "authorization")
-		&& modrinth_route.is_some()
-    {
-        crate::state::ModrinthCredentials::get_active(exec).await?
-    } else {
-        None
-    };
 
     let download_meta_header = download_meta
         .map(|m| (DOWNLOAD_META_HEADER.to_string(), m.to_header_value()));
@@ -1005,10 +936,6 @@ async fn fetch_advanced_with_target(
 
         if let Some(header) = header {
             req = req.header(header.0, header.1);
-        }
-
-        if let Some(ref creds) = creds {
-            req = req.header("Authorization", &creds.session);
         }
 
         if let Some((name, value)) = &download_meta_header {
@@ -1150,29 +1077,6 @@ pub async fn fetch_mirrors(
     }
 
     unreachable!()
-}
-
-/// Posts a JSON to a URL
-#[tracing::instrument(skip(json_body, semaphore))]
-pub async fn post_json(
-    url: &str,
-    json_body: serde_json::Value,
-    semaphore: &FetchSemaphore,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-) -> crate::Result<()> {
-    let _permit = semaphore.0.acquire().await?;
-
-	let mut req = relay_request(&INSECURE_REQWEST_CLIENT, Method::POST, url)?
-		.json(&json_body);
-
-    if let Some(creds) =
-        crate::state::ModrinthCredentials::get_active(exec).await?
-    {
-        req = req.header("Authorization", &creds.session);
-    }
-
-    req.send().await?.error_for_status()?;
-    Ok(())
 }
 
 pub async fn read_json<T>(

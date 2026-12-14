@@ -1,51 +1,15 @@
 import { createRouter, createWebHistory } from 'vue-router'
+
 /**
  * Loads each page when its route is visited.
  */
-export default new createRouter({
+const router = createRouter({
 	history: createWebHistory(),
 	routes: [
 		{
 			path: '/',
 			name: 'Home',
 			component: () => import('@/pages/Index.vue'),
-		},
-		{
-			path: '/hosting/manage/',
-			name: 'Servers',
-			component: () => import('@/pages/Servers.vue'),
-		},
-		{
-			path: '/hosting/manage/:id',
-			name: 'ServerManage',
-			component: () => import('@/pages/hosting/manage/Index.vue'),
-			children: [
-				{
-					path: '',
-					name: 'ServerManageOverview',
-					component: () => import('@/pages/hosting/manage/Overview.vue'),
-				},
-				{
-					path: 'content',
-					name: 'ServerManageContent',
-					component: () => import('@/pages/hosting/manage/Content.vue'),
-				},
-				{
-					path: 'files',
-					name: 'ServerManageFiles',
-					component: () => import('@/pages/hosting/manage/Files.vue'),
-				},
-				{
-					path: 'backups',
-					name: 'ServerManageBackups',
-					component: () => import('@/pages/hosting/manage/Backups.vue'),
-				},
-				{
-					path: 'access',
-					name: 'ServerManageAccess',
-					component: () => import('@/pages/hosting/manage/Access.vue'),
-				},
-			],
 		},
 		{
 			path: '/browse/:projectType',
@@ -115,8 +79,7 @@ export default new createRouter({
 				},
 				{
 					path: 'share',
-					name: 'InstanceShare',
-					component: () => import('@/pages/instance/share/index.vue'),
+					redirect: { name: 'InstanceContent', query: {}, hash: '' },
 				},
 				{
 					path: '',
@@ -148,6 +111,10 @@ export default new createRouter({
 				},
 			],
 		},
+		{
+			path: '/:pathMatch(.*)*',
+			redirect: { path: '/', query: {}, hash: '' },
+		},
 	],
 	linkActiveClass: 'router-link-active',
 	linkExactActiveClass: 'router-link-exact-active',
@@ -161,3 +128,15 @@ export default new createRouter({
 		}
 	},
 })
+
+router.beforeEach((to) => {
+	const { sid, wid, shi, from, ...query } = to.query
+	const source = Array.isArray(from) ? from[0] : from
+	const fromHosting = source === 'onboarding' || source === 'reset-server'
+	if (sid === undefined && wid === undefined && shi === undefined && !fromHosting) return
+
+	if (!fromHosting && from !== undefined) query.from = from
+	return { path: to.path, query, hash: to.hash, replace: true }
+})
+
+export default router

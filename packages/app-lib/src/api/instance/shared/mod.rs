@@ -1,36 +1,5 @@
-use crate::SharedInstanceUnavailableReason;
-use crate::event::InstancePayloadType;
-use crate::event::emit::emit_instance;
-use crate::install::{
-    InstallJobSnapshot, SharedInstanceExternalFileData,
-    SharedInstanceInstallData,
-};
-use crate::state::instances::{InstanceLink, SharedInstanceAttachment};
-use crate::state::{
-    AppliedContentSetPatch, CacheBehaviour, CachedEntry, ContentSetSyncStatus,
-    ContentSourceKind, EditInstance, ModLoader, ModrinthCredentials,
-    ProjectType, SharedInstanceRole, State,
-};
-use crate::util::fetch::{
-    INSECURE_NO_TIMEOUT_REQWEST_CLIENT, INSECURE_REQWEST_CLIENT,
-    NO_TIMEOUT_REQWEST_CLIENT, REQWEST_CLIENT,
-};
-use chrono::{DateTime, Utc};
-use modrinth_content_management::{
-    Change, CommonExternalFilePolicy, ConfigurationDiff,
-    ContentSetConfiguration, ContentSetDiffEntry, ContentSetDiffKind,
-    ContentSetDiffOptions, ContentSetSnapshot, ExternalFileKey,
-    LoaderReference, diff_configuration, diff_content_sets,
-};
-use reqwest::{Method, StatusCode};
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-use std::collections::BTreeSet;
-use std::collections::{HashMap, HashSet};
 use std::io::Read;
 
-pub(crate) const CONFIG_BUNDLE_FILE_NAME: &str = "configs.zip";
 pub(crate) const CONFIG_BUNDLE_FILE_TYPE: &str = "configs";
 pub(crate) const CONFIG_SYNC_ENABLED: bool = true;
 pub(crate) const CONFIG_DIRECTORY: &str = "config";
@@ -100,50 +69,8 @@ pub(crate) fn read_bounded_config_bundle_entry(
     Ok(bytes)
 }
 
-mod client;
-mod diff;
-mod install;
-mod invites;
-mod publish;
-mod types;
-
-pub(crate) use self::install::check_shared_instance_availability_before_launch;
-pub(crate) use self::publish::sync_shared_instance_icon;
-
-pub use self::install::{
-    accept_shared_instance_invite_for_install,
-    get_shared_instance_install_preview, get_shared_instance_update_preview,
-    install_shared_instance, update_shared_instance,
-};
-pub use self::invites::{
-    accept_pending_shared_instance_invite, create_shared_instance_invite_link,
-    decline_pending_shared_instance_invite, get_shared_instance_invites,
-    get_shared_instance_users, invite_shared_instance_users,
-    remove_shared_instance_users, revoke_shared_instance_invite,
-};
-pub use self::publish::{
-    get_shared_instance_publish_preview, publish_shared_instance,
-    unlink_shared_instance, unpublish_shared_instance,
-};
-pub use self::types::{
-    SharedInstanceExternalFilePreview, SharedInstanceInstallPreview,
-    SharedInstanceInvite, SharedInstanceInviteInstallPreview,
-    SharedInstanceInviteLink, SharedInstanceJoinType,
-    SharedInstancePublishPreview, SharedInstanceUpdateDiff,
-    SharedInstanceUpdateDiffType, SharedInstanceUpdatePreview,
-    SharedInstanceUser, SharedInstanceUsers,
-};
-
+/// Existing attachments stay on disk for compatibility. ModBridge only uses
+/// their local files, and never grants remote access to a shared instance.
 pub async fn can_active_user_use_shared_instances() -> crate::Result<bool> {
-    let state = State::get().await?;
-    let Some(credentials) =
-        ModrinthCredentials::get_and_refresh(&state.pool, &state.api_semaphore)
-            .await?
-    else {
-        return Ok(true);
-    };
-
-    let status =
-        client::get_user_blacklist_status(&credentials.user_id, &state).await?;
-    Ok(!status.blacklisted)
+    Ok(false)
 }

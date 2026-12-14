@@ -620,6 +620,7 @@ where
     Ok(instance_ids.into_iter().collect())
 }
 
+#[cfg(test)]
 pub(crate) async fn set_instance_quarantined(
     instance_id: &str,
     quarantined: bool,
@@ -1887,4 +1888,16 @@ fn unsigned(value: i64, column: &str) -> crate::Result<u64> {
     }
 
     Ok(value as u64)
+}
+
+#[tokio::test]
+async fn legacy_quarantine_still_blocks_local_copies() {
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    sqlx::query("CREATE TABLE instance_quarantines (instance_id TEXT PRIMARY KEY)")
+        .execute(&pool).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    set_instance_quarantined("blocked", true, &mut tx).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(is_instance_quarantined("blocked", &pool).await.unwrap());
+    assert!(!is_instance_quarantined("local", &pool).await.unwrap());
 }

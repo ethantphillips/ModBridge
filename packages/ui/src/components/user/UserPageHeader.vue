@@ -189,6 +189,7 @@ const props = withDefaults(
 		isSelf?: boolean
 		isAdmin?: boolean
 		isStaff?: boolean
+		showAccountActions?: boolean
 		showStaffActions?: boolean
 		isBlocked?: boolean
 		projectsCount?: number
@@ -205,6 +206,7 @@ const props = withDefaults(
 		isSelf: false,
 		isAdmin: false,
 		isStaff: false,
+		showAccountActions: true,
 		showStaffActions: false,
 		isBlocked: false,
 		projectsCount: 0,
@@ -250,7 +252,7 @@ const moreActions = computed<ButtonMenuOption[]>(() => [
 		icon: ReportIcon,
 		action: () => emit('report'),
 		tone: 'red',
-		shown: props.authUser?.id !== props.user.id,
+		shown: props.showAccountActions && props.authUser?.id !== props.user.id,
 	},
 	{
 		id: 'block',
@@ -258,7 +260,7 @@ const moreActions = computed<ButtonMenuOption[]>(() => [
 		icon: BanIcon,
 		action: () => emit('block'),
 		tone: 'red',
-		shown: props.authUser?.id !== props.user.id,
+		shown: props.showAccountActions && props.authUser?.id !== props.user.id,
 	},
 	{
 		id: 'copy-id',

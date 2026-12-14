@@ -1,17 +1,15 @@
 <script setup lang="ts">
 import {
+	BoxIcon,
 	CoffeeIcon,
-	HeartHandshakeIcon,
 	LanguagesIcon,
 	LightBulbIcon,
 	MicrochipIcon,
-	ModrinthIcon,
 	PaintbrushIcon,
 	RefreshCwIcon,
 	Settings2Icon,
 	ShieldIcon,
 	ToggleRightIcon,
-	UserIcon,
 } from '@modrinth/assets'
 import {
 	commonMessages,
@@ -29,14 +27,12 @@ import { getVersion } from '@tauri-apps/api/app'
 import { platform as getOsPlatform, version as getOsVersion } from '@tauri-apps/plugin-os'
 import { computed, provide, ref } from 'vue'
 
-import PrivacySettings from '@/components/ui/settings/account/PrivacySettings.vue'
-import ProfileSettings from '@/components/ui/settings/account/ProfileSettings.vue'
-import SocialSettings from '@/components/ui/settings/account/SocialSettings.vue'
 import AppearanceSettings from '@/components/ui/settings/display/AppearanceSettings.vue'
 import BehaviorSettings from '@/components/ui/settings/display/BehaviorSettings.vue'
 import FeatureFlagSettings from '@/components/ui/settings/display/FeatureFlagSettings.vue'
 import FeaturesSettings from '@/components/ui/settings/display/FeaturesSettings.vue'
 import LanguageSettings from '@/components/ui/settings/display/LanguageSettings.vue'
+import PrivacySettings from '@/components/ui/settings/display/PrivacySettings.vue'
 import InstancesSyncedSettings from '@/components/ui/settings/instances/instances-synced-settings/index.vue'
 import JavaSettings from '@/components/ui/settings/instances/JavaSettings.vue'
 import ResourceManagementSettings from '@/components/ui/settings/instances/ResourceManagementSettings.vue'
@@ -63,13 +59,9 @@ const developerModeEnabled = defineMessage({
 })
 
 const tabCategories = defineMessages({
-	display: {
-		id: 'settings.sidebar.label.display',
-		defaultMessage: 'Display',
-	},
-	account: {
-		id: 'settings.sidebar.label.account',
-		defaultMessage: 'Account',
+	application: {
+		id: 'app.settings.sidebar.label.application',
+		defaultMessage: 'Application',
 	},
 	instances: {
 		id: 'app.settings.sidebar.label.instances',
@@ -83,7 +75,7 @@ const tabs = [
 			id: 'app.settings.tabs.appearance',
 			defaultMessage: 'Appearance',
 		}),
-		category: tabCategories.display,
+		category: tabCategories.application,
 		icon: PaintbrushIcon,
 		content: AppearanceSettings,
 	},
@@ -92,7 +84,7 @@ const tabs = [
 			id: 'app.settings.tabs.features',
 			defaultMessage: 'Features',
 		}),
-		category: tabCategories.display,
+		category: tabCategories.application,
 		icon: LightBulbIcon,
 		content: FeaturesSettings,
 	},
@@ -101,7 +93,7 @@ const tabs = [
 			id: 'app.settings.tabs.behavior',
 			defaultMessage: 'Behavior',
 		}),
-		category: tabCategories.display,
+		category: tabCategories.application,
 		icon: Settings2Icon,
 		content: BehaviorSettings,
 	},
@@ -110,36 +102,24 @@ const tabs = [
 			id: 'app.settings.tabs.language',
 			defaultMessage: 'Language',
 		}),
-		category: tabCategories.display,
+		category: tabCategories.application,
 		icon: LanguagesIcon,
 		content: LanguageSettings,
 		badge: commonMessages.beta,
 	},
 	{
 		name: commonSettingsMessages.featureFlags,
-		category: tabCategories.display,
+		category: tabCategories.application,
 		icon: ToggleRightIcon,
 		content: FeatureFlagSettings,
 		developerOnly: true,
-	},
-	{
-		name: commonSettingsMessages.profile,
-		category: tabCategories.account,
-		icon: UserIcon,
-		content: ProfileSettings,
-	},
-	{
-		name: commonSettingsMessages.social,
-		category: tabCategories.account,
-		icon: HeartHandshakeIcon,
-		content: SocialSettings,
 	},
 	{
 		name: defineMessage({
 			id: 'app.settings.tabs.privacy',
 			defaultMessage: 'Privacy',
 		}),
-		category: tabCategories.account,
+		category: tabCategories.application,
 		icon: ShieldIcon,
 		content: PrivacySettings,
 	},
@@ -229,24 +209,6 @@ function show() {
 	modal.value?.show()
 }
 
-function showProfile(): void {
-	const profileTabIndex = availableTabs.value.findIndex((tab) => tab.content === ProfileSettings)
-	if (profileTabIndex >= 0) {
-		modal.value?.setTab(profileTabIndex)
-	}
-	modal.value?.show()
-}
-
-function showFeatureFlags(): void {
-	const featureFlagsTabIndex = availableTabs.value.findIndex(
-		(tab) => tab.content === FeatureFlagSettings,
-	)
-	if (featureFlagsTabIndex >= 0) {
-		modal.value?.setTab(featureFlagsTabIndex)
-	}
-	modal.value?.show()
-}
-
 function showSyncedOptions(): void {
 	const syncedOptionsTabIndex = availableTabs.value.findIndex(
 		(tab) => tab.content === InstancesSyncedSettings,
@@ -257,7 +219,7 @@ function showSyncedOptions(): void {
 	modal.value?.show()
 }
 
-defineExpose({ show, showProfile, showFeatureFlags, showSyncedOptions })
+defineExpose({ show, showSyncedOptions })
 
 const { progress, version: downloadingVersion } = injectAppUpdateDownloadProgress()
 
@@ -311,8 +273,8 @@ const messages = defineMessages({
 		defaultMessage: 'Downloading v{version}',
 	},
 	appVersion: {
-		id: 'app.settings.app-version',
-		defaultMessage: 'Modrinth App {version}',
+		id: 'app.settings.modbridge-version',
+		defaultMessage: 'ModBridge {version}',
 	},
 	macos: {
 		id: 'app.settings.operating-system.macos',
@@ -373,7 +335,7 @@ const messages = defineMessages({
 						}"
 						@click="devModeCount"
 					>
-						<ModrinthIcon aria-hidden="true" class="w-6 h-6" />
+						<BoxIcon aria-hidden="true" class="w-6 h-6" />
 					</button>
 					<div v-if="appInfo" class="max-w-[200px]">
 						<p class="m-0">

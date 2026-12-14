@@ -15,20 +15,22 @@ const appSettings = useAppSettings()
 
 const settings = ref(await getSettings())
 const searchQuery = ref('')
-const allFlags = computed(() => Object.keys(DEFAULT_FEATURE_FLAGS) as FeatureFlag[])
-
-const fuse = computed(
-	() =>
-		new Fuse(allFlags.value, {
-			threshold: 0.4,
-		}),
+const unsupportedFlags = new Set([
+	'localhost_sign_in',
+	'pride_fundraiser',
+	'server_ram_as_bytes_always_on',
+])
+const allFlags = (Object.keys(DEFAULT_FEATURE_FLAGS) as FeatureFlag[]).filter(
+	(flag) => !flag.startsWith('friends_') && !unsupportedFlags.has(flag),
 )
+
+const fuse = new Fuse(allFlags, { threshold: 0.4 })
 
 const filteredFlags = computed(() => {
 	if (!searchQuery.value.trim()) {
-		return allFlags.value
+		return allFlags
 	}
-	return fuse.value.search(searchQuery.value).map((result) => result.item)
+	return fuse.search(searchQuery.value).map((result) => result.item)
 })
 
 function setFeatureFlag(key: FeatureFlag, value: boolean) {
@@ -68,7 +70,7 @@ watch(
 					Reset to default
 				</Button>
 				<Toggle
-					id="advanced-rendering"
+					:id="option"
 					:model-value="appSettings.getFeatureFlag(option)"
 					@update:model-value="() => setFeatureFlag(option, !appSettings.getFeatureFlag(option))"
 				/>
