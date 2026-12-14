@@ -4460,27 +4460,6 @@
   "minecraft-account.sign-in": {
     "message": "Sign in to Minecraft"
   },
-  "minecraft-required.description": {
-    "message": "You need a Microsoft account that owns Minecraft before you can launch and play."
-  },
-  "minecraft-required.description-header": {
-    "message": "Sign in to a Microsoft account"
-  },
-  "minecraft-required.dont-have-account": {
-    "message": "Don’t have an account?"
-  },
-  "minecraft-required.get-minecraft": {
-    "message": "Get Minecraft"
-  },
-  "minecraft-required.get-support": {
-    "message": "Get support"
-  },
-  "minecraft-required.header": {
-    "message": "Minecraft required"
-  },
-  "minecraft-required.sign-in": {
-    "message": "Sign in to Microsoft"
-  },
   "modal.modrinth-account-required.browser-description": {
     "message": "A new tab opened to sign in. Complete the sign in there, then return to the app."
   },
@@ -4513,6 +4492,15 @@
   },
   "modal.modrinth-account-required.waiting-for-browser": {
     "message": "Waiting for browser confirmation..."
+  },
+  "offline-profile-required.create": {
+    "message": "Create an offline profile to continue."
+  },
+  "offline-profile-required.header": {
+    "message": "Offline profile required"
+  },
+  "offline-profile-required.help": {
+    "message": "Use the same player name and PIN each time to recover this profile."
   },
   "onboarding-checklist.create-instance": {
     "message": "Create first instance"

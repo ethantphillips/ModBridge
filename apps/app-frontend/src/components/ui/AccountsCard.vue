@@ -1,11 +1,12 @@
 <template>
 	<div
 		v-if="accounts.length === 0"
-		class="flex flex-col gap-3 bg-button-bg border border-solid border-surface-5 rounded-xl p-3 mt-2"
+		class="flex flex-col gap-3"
+		:class="{ 'bg-button-bg border border-solid border-surface-5 rounded-xl p-3 mt-2': !profilePrompt }"
 	>
 		<div class="flex flex-col gap-1">
 			<span class="font-semibold text-contrast text-sm">{{
-				formatMessage(messages.offlineAccount)
+				formatMessage(profilePrompt ? messages.createProfile : messages.offlineAccount)
 			}}</span>
 			<span class="text-secondary text-xs">{{ formatMessage(messages.offlineHelp) }}</span>
 		</div>
@@ -54,7 +55,7 @@
 		ref="accountsAccordion"
 		class="w-full mt-2 bg-button-bg border border-solid border-surface-5 rounded-xl overflow-clip"
 		button-class="button-base w-full bg-transparent px-3 py-2 border-0 cursor-pointer"
-		:open-by-default="false"
+		:open-by-default="profilePrompt"
 	>
 		<template #title>
 			<div class="flex gap-2 w-full min-w-0 items-center">
@@ -116,6 +117,7 @@
 						</span>
 					</button>
 					<IconButton
+						v-if="!profilePrompt"
 						v-tooltip="formatMessage(messages.removeAccount)"
 						type="quiet"
 						color="red"
@@ -232,6 +234,7 @@ import { getPlayerHeadUrl } from '@/helpers/rendering/player-head'
 import type { Skin } from '@/helpers/skins'
 import { get_available_skins } from '@/helpers/skins'
 
+const props = defineProps<{ profilePrompt?: boolean }>()
 const { formatMessage } = useVIntl()
 const { handleError } = injectNotificationManager()
 
@@ -289,7 +292,8 @@ async function handleCreateOfflineUser() {
 		await refreshValues()
 		emit('change')
 	} catch (err) {
-		offlineError.value = err instanceof Error ? err.message : String(err)
+		offlineError.value =
+			err && typeof err === 'object' && 'message' in err ? String(err.message) : String(err)
 	} finally {
 		isCreatingOffline.value = false
 	}
@@ -324,6 +328,7 @@ async function refreshValues() {
 	accounts.value = Array.isArray(userList) ? [...userList] : []
 	accounts.value.sort((a, b) => (a.profile?.name ?? '').localeCompare(b.profile?.name ?? ''))
 
+	if (props.profilePrompt) return
 	try {
 		const skins = await get_available_skins()
 		equippedSkin.value = skins.find((skin) => skin.is_equipped) ?? null
@@ -491,9 +496,12 @@ const messages = defineMessages({
 		defaultMessage: 'Create Offline Profile',
 	},
 	offlineHelp: {
-		id: 'minecraft-account.offline-help',
-		defaultMessage:
-			'Deterministic offline identity. The same Username + PIN always reproduces the same UUID.',
+		id: 'offline-profile-required.help',
+		defaultMessage: 'Use the same player name and PIN each time to recover this profile.',
+	},
+	createProfile: {
+		id: 'offline-profile-required.create',
+		defaultMessage: 'Create an offline profile to continue.',
 	},
 	usernamePlaceholder: {
 		id: 'minecraft-account.username-placeholder',

@@ -333,8 +333,9 @@ watch(recentWorldsQuery.error, (error) => {
 async function joinWorld(world: WorldWithInstance, instance?: GameInstance) {
 	if (instance?.quarantined) return
 	console.log(`Joining world ${getWorldIdentifier(world)}`)
+	const onLaunchError = (err: unknown) => handleSevereError(err, { instanceId: world.instance_id })
 	if (world.type === 'server') {
-		await start_join_server(world.instance_id, world.address).catch(handleError)
+		await start_join_server(world.instance_id, world.address).catch(onLaunchError)
 		if (instance) {
 			trackEvent('InstanceStart', {
 				loader: instance.loader,
@@ -343,7 +344,7 @@ async function joinWorld(world: WorldWithInstance, instance?: GameInstance) {
 			})
 		}
 	} else if (world.type === 'singleplayer') {
-		await start_join_singleplayer_world(world.instance_id, world.path).catch(handleError)
+		await start_join_singleplayer_world(world.instance_id, world.path).catch(onLaunchError)
 	}
 }
 

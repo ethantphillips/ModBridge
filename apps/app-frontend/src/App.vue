@@ -74,7 +74,7 @@ import WindowControls from '@/components/ui/WindowControls.vue'
 import { useCheckDisableMouseover } from '@/composables/macCssFix.js'
 import { useAppEvent } from '@/composables/use-app-event'
 import { useAppSettings } from '@/composables/use-app-settings.ts'
-import { useError } from '@/composables/use-error.js'
+import { handleSevereError, useError } from '@/composables/use-error.js'
 import { useInstanceMetadataRefresh } from '@/composables/use-instance-metadata-refresh'
 import { useTheme } from '@/composables/use-theme.ts'
 import {
@@ -844,12 +844,13 @@ async function handleCommand(e) {
 		const instance = await getInstance(e.id).catch(handleError)
 		if (!instance || instance.quarantined) return
 
+		const onLaunchError = (err) => handleSevereError(err, { instanceId: e.id })
 		if (e.server) {
-			await start_join_server(e.id, e.server).catch(handleError)
+			await start_join_server(e.id, e.server).catch(onLaunchError)
 		} else if (e.singleplayer_world) {
-			await start_join_singleplayer_world(e.id, e.singleplayer_world).catch(handleError)
+			await start_join_singleplayer_world(e.id, e.singleplayer_world).catch(onLaunchError)
 		} else {
-			await run(e.id).catch(handleError)
+			await run(e.id).catch(onLaunchError)
 		}
 	} else if (e.event === 'InstallServer') {
 		await router.push(`/project/${e.id}`)
@@ -1518,7 +1519,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 	<PopupNotificationPanel :has-sidebar="sidebarVisible" />
 	<ErrorModal ref="errorModal" />
 	<MinecraftAuthErrorModal ref="minecraftAuthErrorModal" />
-	<MinecraftRequiredModal ref="minecraftRequiredModal" />
+	<MinecraftRequiredModal ref="minecraftRequiredModal" @selected="accounts?.refreshValues()" />
 	<ContentInstallModal
 		ref="modInstallModal"
 		:instances="contentInstallInstances"
