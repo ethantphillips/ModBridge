@@ -224,7 +224,7 @@ pub(super) async fn read_stored_file(
             file.hashes.get("sha512").map(String::as_str),
             Some(u64::from(file.size)),
             None,
-            &state.fetch_semaphore,
+            state,
             None,
         )
         .await?

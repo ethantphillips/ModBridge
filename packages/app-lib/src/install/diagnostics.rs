@@ -205,7 +205,20 @@ fn timeline_event_description(event: &InstallJobEvent) -> Option<String> {
 }
 
 fn write_content_summary(details: &mut String, events: &[InstallJobEvent]) {
-    let started = events.iter().rev().find_map(|event| match &event.kind {
+    // Retries retain the full timeline. Only count the latest download batch.
+    let start = events
+        .iter()
+        .rposition(|event| {
+            matches!(
+                event.kind,
+                InstallJobEventKind::JobQueued { .. }
+                    | InstallJobEventKind::JobStarted
+                    | InstallJobEventKind::ContentDownloadStarted { .. }
+            )
+        })
+        .unwrap_or(0);
+    let events = &events[start..];
+    let started = events.first().and_then(|event| match &event.kind {
         InstallJobEventKind::ContentDownloadStarted { files, bytes } => {
             Some((*files, *bytes))
         }
@@ -606,7 +619,7 @@ async fn censor_support_text(
     text = redact_legacy_sessions(&text, &state.pool).await?;
 
     for token in minecraft_tokens(&state.pool).await? {
-        replace_nonempty(&mut text, &token, "{MINECRAFT_TOKEN}");
+        redact_minecraft_token(&mut text, &token);
     }
 
     text = censor_ip_addresses(text);
@@ -654,9 +667,10 @@ async fn minecraft_tokens(
     Ok(tokens)
 }
 
-fn replace_nonempty(text: &mut String, value: &str, replacement: &str) {
-    if !value.is_empty() {
-        *text = text.replace(value, replacement);
+fn redact_minecraft_token(text: &mut String, token: &str) {
+    // Offline accounts store "0" as their access token and no refresh token.
+    if !token.is_empty() && token != "0" {
+        *text = text.replace(token, "{MINECRAFT_TOKEN}");
     }
 }
 
@@ -693,7 +707,61 @@ fn censor_ip_addresses(text: String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::redact_legacy_sessions;
+    use super::{
+        InstallJobEvent, InstallJobEventKind, redact_legacy_sessions,
+        redact_minecraft_token, write_content_summary,
+    };
+    use crate::install::model::InstallJobKind;
+
+    #[test]
+    fn support_details_preserve_zeros_and_redact_real_tokens() {
+        let mut text = "1.0.4 20:00:01 100 B token-03 refresh-02".to_string();
+        for token in ["0", "", "token-03", "refresh-02"] {
+            redact_minecraft_token(&mut text, token);
+        }
+        assert_eq!(
+            text,
+            "1.0.4 20:00:01 100 B {MINECRAFT_TOKEN} {MINECRAFT_TOKEN}"
+        );
+    }
+
+    #[test]
+    fn content_summary_counts_only_the_latest_attempt() {
+        let event = |kind| InstallJobEvent {
+            at: chrono::Utc::now(),
+            kind,
+        };
+        let mut events = Vec::new();
+        for attempt in 1..=2 {
+            events.push(event(InstallJobEventKind::ContentDownloadStarted {
+                files: 15,
+                bytes: None,
+            }));
+            for file in 0..14 {
+                events.push(event(InstallJobEventKind::ContentFileCompleted {
+                    path: format!("attempt-{attempt}/{file}.jar"),
+                    bytes: 100,
+                    reused: attempt == 2,
+                }));
+            }
+            events.push(event(InstallJobEventKind::ContentFileSkipped {
+                path: format!("attempt-{attempt}/server.jar"),
+                reason: "unsupported on client".to_string(),
+            }));
+        }
+        let mut summary = String::new();
+        write_content_summary(&mut summary, &events);
+        assert!(summary.contains("Completed files: 14 / 15, skipped files: 1"));
+        assert!(!summary.contains("attempt-1"));
+        assert!(summary.contains("attempt-2/server.jar"));
+
+        events.push(event(InstallJobEventKind::JobQueued {
+            kind: InstallJobKind::CreateModpackInstance,
+        }));
+        summary.clear();
+        write_content_summary(&mut summary, &events);
+        assert!(summary.is_empty());
+    }
 
     #[tokio::test]
     async fn support_details_redact_legacy_sessions_without_changing_storage() {

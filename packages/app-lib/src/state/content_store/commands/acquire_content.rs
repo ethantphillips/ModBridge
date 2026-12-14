@@ -6,7 +6,7 @@ use crate::state::content_store::{
     StoredFileStatus, input, validate_digest,
 };
 use crate::util::content_hash::{hash_file, temporary_file};
-use crate::util::fetch::{self, DownloadMeta, FetchProgressFn, FetchSemaphore};
+use crate::util::fetch::{self, DownloadMeta, FetchProgressFn};
 use sha2::{Digest, Sha512};
 use std::path::Path;
 use tokio::fs::File;
@@ -18,7 +18,7 @@ impl ContentStore {
         sha512: Option<&str>,
         size: Option<u64>,
         download_meta: Option<&DownloadMeta>,
-        semaphore: &FetchSemaphore,
+        state: &crate::State,
         progress: Option<&mut FetchProgressFn<'_>>,
     ) -> crate::Result<GetFileResult> {
         let sha512 = sha512.ok_or_else(|| {
@@ -32,21 +32,15 @@ impl ContentStore {
                 reused: true,
             });
         }
-        let download = downloads::download(
+        let (download, sources) = downloads::download(
             &self.staging,
-            &self.pool,
             mirrors,
+            sha512,
             download_meta,
-            semaphore,
+            state,
             progress,
         )
         .await?;
-        if sha512 != download.sha512 {
-            return Err(input(format!(
-                "Downloaded content SHA-512 mismatch: expected {sha512}, got {}",
-                download.sha512,
-            )));
-        }
         if let Some(expected_size) = size
             && expected_size != download.size
         {
@@ -57,20 +51,7 @@ impl ContentStore {
                 "Downloaded content matches SHA-512 but differs from the declared size; using its actual size"
             );
         }
-        let sources = mirrors
-            .iter()
-            .filter_map(|source| {
-                let url = url::Url::parse(source).ok()?;
-                (url.scheme() == "https"
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.query().is_none())
-                .then(|| source.to_string())
-            })
-            .collect::<Vec<_>>();
-        let stored_file = self
-            .save_staged_file(download.into_staged()?, &sources)
-            .await?;
+        let stored_file = self.save_staged_file(download, &sources).await?;
         Ok(GetFileResult {
             stored_file,
             reused: false,

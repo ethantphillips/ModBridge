@@ -21,6 +21,7 @@ use crate::util::fetch::{
     DownloadMeta, DownloadReason, FetchProgressFn, fetch_content_file,
 };
 use crate::util::io;
+use crate::util::relay::{ModrinthRoute, modrinth_route};
 use async_zip::base::read::seek::ZipFileReader as SeekZipFileReader;
 use async_zip::base::read::{WithEntry, ZipEntryReader};
 use async_zip::tokio::read::fs::ZipFileReader as FsZipFileReader;
@@ -58,6 +59,69 @@ fn is_ignored_mrpack_warning_file(path: &str) -> bool {
                 .chain(MRPACK_WARNING_IGNORED_EXTENSIONS)
                 .any(|candidate| extension.eq_ignore_ascii_case(candidate))
         })
+}
+
+fn stale_cdn_version(source: &str, info: &CachedFile) -> bool {
+    if modrinth_route(source) != Some(ModrinthRoute::Cdn) {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(source) else {
+        return false;
+    };
+    let parts: Vec<_> = url.path().split('/').collect();
+    parts.windows(4).any(|path| {
+        path[0] == "data"
+            && path[1] == info.project_id
+            && path[2] == "versions"
+            && path[3] != info.version_id
+    })
+}
+
+fn matching_mirror<'a>(
+    file: &PackFile,
+    files: &'a [crate::state::VersionFile],
+) -> Option<&'a str> {
+    let sha512 = file.hashes.get(&PackFileHash::Sha512)?;
+    let sha1 = file.hashes.get(&PackFileHash::Sha1)?;
+    files
+        .iter()
+        .find(|candidate| {
+            candidate.hashes.get("sha512") == Some(sha512)
+                && candidate.hashes.get("sha1") == Some(sha1)
+                && modrinth_route(&candidate.url) == Some(ModrinthRoute::Cdn)
+        })
+        .map(|f| f.url.as_str())
+}
+
+// The batch hash lookup also caches the matching versions. Resolve stale CDN
+// links before downloading a potentially large file for the wrong version.
+async fn correct_pack_mirrors(
+    file: &mut PackFile,
+    info: &CachedFile,
+    state: &State,
+) {
+    if !file
+        .downloads
+        .iter()
+        .any(|url| stale_cdn_version(url, info))
+    {
+        return;
+    }
+    if let Ok(Some(version)) = CachedEntry::get_version(
+        &info.version_id,
+        None,
+        &state.pool,
+        &state.api_semaphore,
+    )
+    .await
+        && version.id == info.version_id
+        && version.project_id == info.project_id
+        && let Some(source) = matching_mirror(file, &version.files)
+    {
+        file.downloads
+            .retain(|url| url != source && !stale_cdn_version(url, info));
+        file.downloads.insert(0, source.to_owned());
+    }
 }
 
 #[derive(Clone)]
@@ -775,7 +839,7 @@ pub(crate) async fn install_zipped_mrpack_files_with_reporter(
         70.0,
         num_files,
         None,
-        |project| {
+        |mut project| {
             let content_context = content_context.clone();
             async move {
                 let project_size = project.file_size as u64;
@@ -802,6 +866,13 @@ pub(crate) async fn install_zipped_mrpack_files_with_reporter(
                     return Ok(());
                 }
 
+                let file_info =
+                    project.hashes.get(&PackFileHash::Sha1).and_then(|hash| {
+                        content_context.file_infos_by_hash.get(hash)
+                    });
+                if let Some(info) = file_info {
+                    correct_pack_mirrors(&mut project, info, state).await;
+                }
                 let context =
                     InstallErrorContext::new("download modpack content file")
                         .maybe_project_id(
@@ -833,7 +904,8 @@ pub(crate) async fn install_zipped_mrpack_files_with_reporter(
                       -> Pin<
                     Box<dyn Future<Output = crate::Result<()>> + Send>,
                 > {
-                    if downloaded < project_size
+                    if downloaded >= last_reported_downloaded
+                        && downloaded < project_size
                         && downloaded.saturating_sub(last_reported_downloaded)
                             < min_download_progress_delta
                     {
@@ -924,10 +996,6 @@ pub(crate) async fn install_zipped_mrpack_files_with_reporter(
                                     "Unsupported content path",
                                 )
                             })?;
-                    let file_info =
-                        project.hashes.get(&PackFileHash::Sha1).and_then(
-                            |hash| content_context.file_infos_by_hash.get(hash),
-                        );
                     let stored_file = file.store_file(state).await?;
                     content_context
                         .reporter
@@ -1443,4 +1511,63 @@ pub async fn remove_all_related_files(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    use super::*;
+    use crate::state::VersionFile;
+
+    #[test]
+    fn detects_stale_version_links_only_for_the_same_project() {
+        let info = CachedFile {
+            hash: "a".repeat(40),
+            project_id: "sample".to_string(),
+            version_id: "new".to_string(),
+        };
+        let old =
+            "https://cdn.modrinth.com/data/sample/versions/old/renamed.zip";
+        assert!(stale_cdn_version(old, &info));
+        assert!(stale_cdn_version(
+            &crate::util::relay::route_url_through_relay(old).unwrap(),
+            &info
+        ));
+        assert!(!stale_cdn_version(&old.replace("/old/", "/new/"), &info));
+        assert!(!stale_cdn_version(&old.replace("sample", "other"), &info));
+        assert!(!stale_cdn_version(
+            &old.replace("cdn.modrinth.com", "example.org"),
+            &info
+        ));
+    }
+
+    #[test]
+    fn prefers_exact_file_over_primary_and_rejects_untrusted_links() {
+        let file: PackFile = serde_json::from_value(serde_json::json!({
+			"path":"resourcepacks/renamed.zip", "fileSize":5,
+			"hashes":{"sha1":"a".repeat(40), "sha512":"b".repeat(128)},
+			"downloads":["https://cdn.modrinth.com/data/sample/versions/old/old.zip"]
+		})).unwrap();
+        let url = "https://cdn.modrinth.com/data/sample/versions/new/new.zip";
+        let mut candidate = VersionFile {
+            url: url.to_owned(),
+            filename: "new.zip".to_owned(),
+            size: 5,
+            primary: false,
+            file_type: None,
+            hashes: HashMap::from([
+                ("sha1".to_owned(), "a".repeat(40)),
+                ("sha512".to_owned(), "b".repeat(128)),
+            ]),
+        };
+        let mut other = candidate.clone();
+        other.primary = true;
+        other.hashes.insert("sha512".to_owned(), "c".repeat(128));
+        assert_eq!(matching_mirror(&file, std::slice::from_ref(&other)), None);
+        assert_eq!(
+            matching_mirror(&file, &[other, candidate.clone()]),
+            Some(url)
+        );
+        candidate.url = "https://example.org/external.zip".to_owned();
+        assert_eq!(matching_mirror(&file, &[candidate]), None);
+    }
 }

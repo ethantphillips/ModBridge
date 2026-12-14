@@ -244,28 +244,23 @@ impl ContentStore {
         state: &State,
     ) -> crate::Result<()> {
         let mirrors = sources.iter().map(String::as_str).collect::<Vec<_>>();
-        let downloaded = downloads::download(
+        let (downloaded, verified_sources) = downloads::download(
             &self.staging,
-            &self.pool,
             &mirrors,
+            &stored_file.sha512,
             None,
-            &state.fetch_semaphore,
+            state,
             None,
         )
         .await?;
-        if downloaded.sha512 != stored_file.sha512
-            || downloaded.size != stored_file.size as u64
-        {
-            return Err(input(
-                "Repair download has an unexpected hash or size",
-            ));
+        if downloaded.size != stored_file.size as u64 {
+            return Err(input("Repair download has an unexpected size"));
         }
         let path = self.path(stored_file)?;
         filesystem::quarantine_file(&self.root, &path, &stored_file.sha512)
             .await?;
-        let repaired = self
-            .save_staged_file(downloaded.into_staged()?, sources)
-            .await?;
+        let repaired =
+            self.save_staged_file(downloaded, &verified_sources).await?;
         self.restore_quarantined_hardlinks(&repaired).await
     }
 

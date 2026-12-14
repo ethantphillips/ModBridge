@@ -510,51 +510,36 @@ pub async fn fetch_file(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn fetch_file_mirrors_in(
-    mirrors: &[&str],
-    sha1: Option<&str>,
+pub(crate) async fn fetch_file_in(
+    url: &str,
     download_meta: Option<&DownloadMeta>,
-    uri_path: Option<&'static str>,
     semaphore: &FetchSemaphore,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    mut progress: Option<&mut FetchProgressFn<'_>>,
-    staging: Option<&Path>,
+    pool: &sqlx::SqlitePool,
+    progress: Option<&mut FetchProgressFn<'_>>,
+    staging: &Path,
 ) -> crate::Result<DownloadedFile> {
-    if mirrors.is_empty() {
-        return Err(
-            ErrorKind::InputError("No mirrors provided!".to_string()).into()
-        );
+    let body = fetch_advanced_with_target(
+        Method::GET,
+        url,
+        None,
+        None,
+        None,
+        None,
+        download_meta,
+        None,
+        None,
+        semaphore,
+        pool,
+        &REQWEST_CLIENT,
+        progress,
+        true,
+        Some(staging),
+    )
+    .await?;
+    match body {
+        FetchBody::File(file) => Ok(file),
+        FetchBody::Memory(_) => unreachable!("requested a file download"),
     }
-    for (index, mirror) in mirrors.iter().enumerate() {
-        let body = fetch_advanced_with_target(
-            Method::GET,
-            mirror,
-            sha1,
-            None,
-            None,
-            None,
-            download_meta,
-            None,
-            uri_path,
-            semaphore,
-            exec,
-            &REQWEST_CLIENT,
-            progress.as_deref_mut(),
-            true,
-            staging,
-        )
-        .await;
-        match body {
-            Ok(FetchBody::File(file)) => return Ok(file),
-            Ok(FetchBody::Memory(_)) => {
-                unreachable!("requested a file download")
-            }
-            Err(error) if index + 1 == mirrors.len() => return Err(error),
-            Err(_) => {}
-        }
-    }
-    unreachable!()
 }
 
 async fn read_file_response(
@@ -609,7 +594,7 @@ pub(crate) async fn fetch_content_file(
             sha512,
             size,
             download_meta,
-            &state.fetch_semaphore,
+            state,
             progress,
         )
         .await?;
