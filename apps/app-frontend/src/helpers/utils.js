@@ -7,6 +7,10 @@ export async function isDev() {
 	return await invoke('is_dev')
 }
 
+export async function isPortable() {
+	return await invoke('is_portable')
+}
+
 export async function areUpdatesEnabled() {
 	return await invoke('are_updates_enabled')
 }

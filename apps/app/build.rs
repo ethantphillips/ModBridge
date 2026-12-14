@@ -7,6 +7,10 @@ fn main() {
     // https://github.com/tauri-apps/tauri/issues/10075
     tauri_build::try_build(
         tauri_build::Attributes::new()
+			.windows_attributes(
+				tauri_build::WindowsAttributes::new()
+					.app_manifest(include_str!("windows-app-manifest.xml")),
+			)
             .codegen(tauri_build::CodegenContext::new())
             .plugin(
                 "auth",

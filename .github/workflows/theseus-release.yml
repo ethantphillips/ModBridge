@@ -8,6 +8,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+permissions:
+  actions: read
+  contents: write
+
 jobs:
   release:
     name: Release Modbridge App
@@ -18,19 +22,22 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VERSION_TAG: ${{ github.event.workflow_run.head_branch }}
-      LINUX_X64_BUNDLE_ARTIFACT_NAME: App bundle (x86_64-unknown-linux-gnu)
-      WINDOWS_X64_BUNDLE_ARTIFACT_NAME: App bundle (x86_64-pc-windows-msvc)
-      MACOS_UNIVERSAL_BUNDLE_ARTIFACT_NAME: App bundle (universal-apple-darwin)
 
     steps:
-      - name: Check out code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Verify ref is a tag
+      - name: Verify tag and skip existing releases
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
+          if [[ ! "$VERSION_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
+            echo "::error::Invalid ModBridge release tag"
+            exit 1
+          fi
+          if gh release view "$VERSION_TAG" --repo "$GITHUB_REPOSITORY" --json tagName; then
+            echo "Keeping the existing release for $VERSION_TAG"
+            exit 0
+          fi
           tag_sha=$(gh api "repos/${{ github.repository }}/git/refs/tags/${VERSION_TAG}" --jq '.object.sha' 2>/dev/null || true)
           if [ -z "$tag_sha" ]; then
             echo "::error::${VERSION_TAG} is not a git tag in this repo"
@@ -44,65 +51,81 @@ jobs:
             fi
           fi
           echo "Verified ${VERSION_TAG} is a tag pointing at ${HEAD_SHA}"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
 
-      - name: Download Modbridge App artifacts
+      - name: Check out code
+        if: steps.check.outputs.publish == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download Windows release artifacts
+        if: steps.check.outputs.publish == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
+          pattern: ModBridge-Windows-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/windows
+
+      - name: Verify signatures and generate the updater manifest
+        if: steps.check.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          cd "$RUNNER_TEMP/windows"
+          version="${VERSION_TAG#v}"
+          prefix="ModBridge_${version}_x64"
+          installer="$prefix-setup.nsis.zip"
+          portable="$prefix-portable.zip"
+          jq -j '.plugins.updater.pubkey | @base64d' "$GITHUB_WORKSPACE/apps/app/tauri-release.conf.json" > ModBridge-updater.pub
+          for file in "$prefix-setup.exe" "$installer" "$portable"; do
+            base64 --decode "$file.sig" > "$RUNNER_TEMP/update.sig"
+            minisign -Vm "$file" -p ModBridge-updater.pub -x "$RUNNER_TEMP/update.sig"
+          done
+          jq -n --arg version "$version" \
+            --arg base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$VERSION_TAG" \
+            --arg installer "$installer" --arg installer_sig "$(<"$installer.sig")" \
+            --arg portable "$portable" --arg portable_sig "$(<"$portable.sig")" \
+            '{version: $version, platforms: {
+              "windows-x86_64": {url: ($base + "/" + $installer), signature: $installer_sig},
+              "windows-x86_64-portable": {url: ($base + "/" + $portable), signature: $portable_sig}
+            }}' > latest.json
+          sha256sum "$prefix-setup.exe"{,.sig} "$installer"{,.sig} "$portable"{,.sig} ModBridge-updater.pub latest.json > SHA256SUMS.txt
 
       - name: Setup Node
+        if: steps.check.outputs.publish == 'true'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
 
       - name: Extract app changelog
+        if: steps.check.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ env.VERSION_TAG }}
         run: |
           LAST_GITHUB_RELEASE_PUBLISHED_AT=$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.published_at // ""' 2>/dev/null || true)
+          unset GH_TOKEN
           LAST_GITHUB_RELEASE_PUBLISHED_AT="$LAST_GITHUB_RELEASE_PUBLISHED_AT" npx --yes tsx scripts/build-theseus-release-notes.ts
 
       - name: Create GitHub release
+        if: steps.check.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="${VERSION_TAG#v}"
-
-          NOTES_ARGS=()
+          set -euo pipefail
+          version="${VERSION_TAG#v}"
+          prefix="ModBridge_${version}_x64"
+          notes=(--generate-notes)
           if [ -s release-notes.md ]; then
-            NOTES_ARGS=(--notes-file release-notes.md)
-          else
-            NOTES_ARGS=(--generate-notes)
+            notes=(--notes-file "$GITHUB_WORKSPACE/release-notes.md")
           fi
-
-          # Collect all available release artifacts
-          RELEASE_FILES=()
-          while IFS= read -r file; do
-            if [ -f "$file" ]; then
-              RELEASE_FILES+=("$file")
-            fi
-          done < <(find . -type f \( \
-            -name "Modbridge*setup.exe" -o \
-            -name "Modbridge*setup.nsis.zip" -o \
-            -name "Modbridge*setup.nsis.zip.sig" -o \
-            -name "Modbridge*universal.dmg" -o \
-            -name "Modbridge*.app.tar.gz" -o \
-            -name "Modbridge*.app.tar.gz.sig" -o \
-            -name "Modbridge*.AppImage" -o \
-            -name "Modbridge*.AppImage.tar.gz" -o \
-            -name "Modbridge*.AppImage.tar.gz.sig" -o \
-            -name "Modbridge*.deb" -o \
-            -name "Modbridge*.rpm" \
-          \))
-
-          echo "Found ${#RELEASE_FILES[@]} release assets to upload:"
-          for f in "${RELEASE_FILES[@]}"; do
-            echo "  $f"
-          done
-
-          gh release create "$VERSION_TAG" \
-            --title "Modbridge ${VERSION}" \
-            "${NOTES_ARGS[@]}" \
-            "${RELEASE_FILES[@]}"
+          cd "$RUNNER_TEMP/windows"
+          sha256sum --check --strict SHA256SUMS.txt
+          gh release create "$VERSION_TAG" --verify-tag --repo "$GITHUB_REPOSITORY" \
+            --title "ModBridge ${version} for Windows" "${notes[@]}" \
+            "$prefix-setup.exe"{,.sig} "$prefix-setup.nsis.zip"{,.sig} "$prefix-portable.zip"{,.sig} \
+            ModBridge-updater.pub latest.json SHA256SUMS.txt

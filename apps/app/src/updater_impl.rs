@@ -13,9 +13,73 @@ use theseus::{
 use tokio::time::Instant;
 
 #[derive(Default)]
-pub struct PendingUpdateData(pub Mutex<Option<(Arc<Update>, Vec<u8>)>>);
+pub struct PendingUpdateData(
+	pub(crate) Mutex<Option<(Arc<Update>, UpdatePayload)>>,
+);
 
-const UPDATE_SERVICE: &str = "https://br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech";
+pub(crate) enum UpdatePayload {
+	Installed(Vec<u8>),
+	#[cfg(windows)]
+	Portable(crate::portable_update::StagedUpdate),
+}
+
+pub(crate) enum InstallOutcome {
+	Exit,
+	Restart,
+}
+
+impl UpdatePayload {
+	pub(crate) fn install(
+		self,
+		update: &Update,
+		restart: bool,
+	) -> tauri_plugin_updater::Result<InstallOutcome> {
+		match self {
+			#[cfg(windows)]
+			Self::Portable(staged) => {
+				staged.launch(restart)?;
+				Ok(InstallOutcome::Exit)
+			}
+			Self::Installed(bytes) => {
+				update
+					.clone()
+					.restart_after_install(restart)
+					.install(bytes)?;
+				Ok(if restart {
+					InstallOutcome::Restart
+				} else {
+					InstallOutcome::Exit
+				})
+			}
+		}
+	}
+}
+
+const PORTABLE_TARGET: &str = "windows-x86_64-portable";
+
+fn portable_mode() -> bool {
+	cfg!(windows) && crate::is_portable()
+}
+
+fn matches_windows_edition(
+	url: &url::Url,
+	version: &str,
+	portable: bool,
+) -> bool {
+	let (target, suffix) = if portable {
+		(PORTABLE_TARGET, "portable.zip")
+	} else {
+		("windows-x86_64", "setup.nsis.zip")
+	};
+	url.query().is_none()
+		&& url.fragment().is_none()
+		&& url.path().ends_with(&format!(
+			"/download/{version}/{target}/ModBridge_{version}_x64-{suffix}"
+		))
+}
+
+const UPDATE_SERVICE: &str =
+	"https://br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech";
 
 fn is_update_service_url(url: &url::Url) -> bool {
 	theseus::is_relay_url(url.as_str())
@@ -23,6 +87,27 @@ fn is_update_service_url(url: &url::Url) -> bool {
 			&& url.password().is_none()
 			&& url.origin()
 				== url::Url::parse(UPDATE_SERVICE).unwrap().origin())
+}
+
+fn validate_download(update: &Update) -> Result<()> {
+	if !is_update_service_url(&update.download_url) {
+		return Err(Error::Network(
+			"Update download must use a ModBridge service".into(),
+		)
+		.into());
+	}
+	if cfg!(windows)
+		&& !matches_windows_edition(
+			&update.download_url,
+			&update.version,
+			portable_mode(),
+		) {
+		return Err(Error::Network(
+			"Update does not match this Windows edition".into(),
+		)
+		.into());
+	}
+	Ok(())
 }
 
 fn update_manifest_url(base: &str) -> tauri_plugin_updater::Result<url::Url> {
@@ -75,18 +160,20 @@ pub async fn check_for_update<R: Runtime>(
 		.updater_builder()
 		.endpoints(vec![endpoint])?
 		.configure_client(update_client);
+	let portable = portable_mode();
+	if portable {
+		builder = builder.target(PORTABLE_TARGET);
+	}
 	if let Some(token) = theseus::get_relay_token() {
 		builder = builder.header("X-Modbridge-Token", token)?;
 	}
-	let Some(update) = builder.build()?.check().await? else {
-		return Ok(None);
+	let update = match builder.build()?.check().await {
+		Ok(Some(update)) => update,
+		Ok(None) => return Ok(None),
+		Err(Error::TargetNotFound(_)) if portable => return Ok(None),
+		Err(err) => return Err(err.into()),
 	};
-	if !is_update_service_url(&update.download_url) {
-		return Err(Error::Network(
-			"Update download must use a ModBridge service".into(),
-		)
-		.into());
-	}
+	validate_download(&update)?;
 	let metadata = UpdateMetadata {
 		current_version: update.current_version.clone(),
 		version: update.version.clone(),
@@ -105,12 +192,7 @@ pub async fn get_update_size<R: Runtime>(
 	rid: ResourceId,
 ) -> Result<Option<u64>> {
 	let update = webview.resources_table().get::<Update>(rid)?;
-	if !is_update_service_url(&update.download_url) {
-		return Err(Error::Network(
-			"Update download must use a ModBridge service".into(),
-		)
-		.into());
-	}
+	validate_download(&update)?;
 
 	let mut headers = update.headers.clone();
 	if !headers.contains_key(ACCEPT) {
@@ -161,12 +243,7 @@ pub async fn enqueue_update_for_installation<R: Runtime>(
 	let pending_data = webview.state::<PendingUpdateData>().inner();
 
 	let update = webview.resources_table().get::<Update>(rid)?;
-	if !is_update_service_url(&update.download_url) {
-		return Err(Error::Network(
-			"Update download must use a ModBridge service".into(),
-		)
-		.into());
-	}
+	validate_download(&update)?;
 
 	let progress = init_loading(
 		LoadingBarType::LauncherUpdate {
@@ -201,11 +278,23 @@ pub async fn enqueue_update_for_installation<R: Runtime>(
 	let download_duration = download_start.elapsed();
 	tracing::info!("Downloaded update in {download_duration:?}");
 
-	pending_data
-		.0
-		.lock()
-		.unwrap()
-		.replace((update, update_data));
+	#[cfg(windows)]
+	let payload = if portable_mode() {
+		let staged = tauri::async_runtime::spawn_blocking(move || {
+			crate::portable_update::StagedUpdate::prepare(
+				&std::env::current_exe()?,
+				&update_data,
+			)
+		})
+		.await??;
+		UpdatePayload::Portable(staged)
+	} else {
+		UpdatePayload::Installed(update_data)
+	};
+	#[cfg(not(windows))]
+	let payload = UpdatePayload::Installed(update_data);
+
+	pending_data.0.lock().unwrap().replace((update, payload));
 
 	Ok(())
 }
@@ -219,6 +308,21 @@ pub fn remove_enqueued_update<R: Runtime>(webview: Webview<R>) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn windows_editions_cannot_install_each_others_packages() {
+		let portable = url::Url::parse(&format!(
+			"{UPDATE_SERVICE}/download/1.0.2/windows-x86_64-portable/ModBridge_1.0.2_x64-portable.zip"
+		)).unwrap();
+		let installed = url::Url::parse(&format!(
+			"{UPDATE_SERVICE}/download/1.0.2/windows-x86_64/ModBridge_1.0.2_x64-setup.nsis.zip"
+		)).unwrap();
+		for (url, mode) in [(portable, true), (installed, false)] {
+			assert!(matches_windows_edition(&url, "1.0.2", mode));
+			assert!(!matches_windows_edition(&url, "1.0.2", !mode));
+			assert!(!matches_windows_edition(&url, "1.0.3", mode));
+		}
+	}
 
 	#[test]
 	fn configured_update_base_is_validated_before_networking() {

@@ -78,10 +78,14 @@ pub async fn get() -> crate::Result<Settings> {
 
 /// Sets entire settings
 #[tracing::instrument]
-pub async fn set(settings: Settings) -> crate::Result<()> {
+pub async fn set(mut settings: Settings) -> crate::Result<()> {
     let state = State::get().await?;
     let _guard = state.lock_synced_options().await;
     let current_settings = Settings::get(&state.pool).await?;
+	if crate::state::DirectoryInfo::is_portable() {
+		settings.custom_dir = current_settings.custom_dir;
+		settings.prev_custom_dir = current_settings.prev_custom_dir;
+	}
     let game_options_sync_enabled =
         crate::state::game_options_sync_is_enabled(&state.pool).await?;
     let current_fullscreen = if game_options_sync_enabled {
@@ -123,6 +127,9 @@ pub async fn set(settings: Settings) -> crate::Result<()> {
 pub async fn cancel_directory_change(
     app_identifier: &str,
 ) -> crate::Result<()> {
+	if crate::state::DirectoryInfo::is_portable() {
+		return Ok(());
+	}
     // This is called to handle state initialization errors due to folder migrations
     // failing, so fetching a DB connection pool from `State::get` is not reliable here
     let pool = crate::state::db::connect(app_identifier).await?;

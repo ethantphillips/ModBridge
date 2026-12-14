@@ -51,28 +51,17 @@ impl DirectoryInfo {
 	}
 
 	pub fn portable_data_dir() -> Option<PathBuf> {
-		if let Ok(val) = std::env::var("MODBRIDGE_PORTABLE_DIR") {
-			let p = PathBuf::from(val);
-			return Some(p);
-		}
-		if let Ok(exe_path) = std::env::current_exe() {
-			if let Some(exe_dir) = exe_path.parent() {
-				if exe_dir.join("portable_data").is_dir() {
-					return Some(exe_dir.join("portable_data"));
-				}
-				return Some(exe_dir.join("data"));
-			}
-		}
-		None
+		let exe = std::env::current_exe().ok()?;
+		let dir = exe.parent()?;
+		let legacy = dir.join("portable_data");
+		Some(if legacy.is_dir() { legacy } else { dir.join("data") })
 	}
 
 	// Get the settings directory
 	// init() is not needed for this function
 	pub fn initial_settings_dir_path(app_identifier: &str) -> Option<PathBuf> {
 		if Self::is_portable() {
-			if let Some(p) = Self::portable_data_dir() {
-				return Some(p);
-			}
+			return Self::portable_data_dir();
 		}
 		Self::env_path("MODBRIDGE_CONFIG_DIR")
 			.or_else(|| Self::env_path("THESEUS_CONFIG_DIR"))
@@ -96,8 +85,11 @@ impl DirectoryInfo {
             ))
         })?;
 
-        let config_dir =
-            config_dir.map_or_else(|| settings_dir.clone(), PathBuf::from);
+		let config_dir = if Self::is_portable() {
+			settings_dir.clone()
+		} else {
+			config_dir.map_or_else(|| settings_dir.clone(), PathBuf::from)
+		};
 
         Ok(Self {
             settings_dir,
@@ -280,6 +272,12 @@ impl DirectoryInfo {
                     "Could not find the app directory".to_string(),
                 )
             })?;
+		if Self::is_portable() {
+			return move_app_directory::use_portable_directory(
+				settings, &initial, pool,
+			)
+			.await;
+		}
         let destination = settings
             .custom_dir
             .as_ref()

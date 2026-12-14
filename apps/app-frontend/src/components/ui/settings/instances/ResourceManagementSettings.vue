@@ -18,12 +18,13 @@ import ContentStorageSettings from '@/components/ui/settings/instances/ContentSt
 import { useAppSettings } from '@/composables/use-app-settings.ts'
 import { purge_cache_types } from '@/helpers/cache.js'
 import { get, set } from '@/helpers/settings.ts'
-import { showAppDbBackupsFolder } from '@/helpers/utils.js'
+import { isPortable, showAppDbBackupsFolder } from '@/helpers/utils.js'
 
 const { handleError } = injectNotificationManager()
 const { formatMessage } = useVIntl()
 const appSettings = useAppSettings()
 const settings = ref(await get())
+const portable = await isPortable()
 const purgeCacheConfirmModal = ref(null)
 const alwaysShowCopyDetailsFlag = 'always_show_copy_details'
 
@@ -35,7 +36,12 @@ const messages = defineMessages({
 	appDirectoryDescription: {
 		id: 'app.settings.resource-management.app-directory.description',
 		defaultMessage:
-			'Where Modrinth App stores instances and other files. Changes take effect after restarting the app.',
+			'Where ModBridge stores instances and other files. Changes take effect after restarting the app.',
+	},
+	portableDirectoryDescription: {
+		id: 'app.settings.resource-management.app-directory.portable',
+		defaultMessage:
+			'ModBridge keeps your data beside the portable launcher. To move it, close ModBridge and move the whole folder.',
 	},
 	selectAppDirectory: {
 		id: 'app.settings.resource-management.app-directory.select',
@@ -178,7 +184,11 @@ async function findLauncherDir() {
 			<h2 class="m-0 text-lg font-semibold text-contrast">
 				{{ formatMessage(messages.appDirectoryTitle) }}
 			</h2>
+			<p v-if="portable" class="m-0 select-text break-all text-contrast">
+				{{ settings.custom_dir }}
+			</p>
 			<Input
+				v-else
 				id="appDir"
 				v-model="settings.custom_dir"
 				:icon="BoxIcon"
@@ -197,7 +207,11 @@ async function findLauncherDir() {
 				</template>
 			</Input>
 			<p class="m-0 leading-tight text-secondary">
-				{{ formatMessage(messages.appDirectoryDescription) }}
+				{{
+					formatMessage(
+						portable ? messages.portableDirectoryDescription : messages.appDirectoryDescription,
+					)
+				}}
 			</p>
 		</div>
 

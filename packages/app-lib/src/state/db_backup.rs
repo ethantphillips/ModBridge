@@ -124,6 +124,12 @@ async fn open_read_only_db(db_path: &Path) -> crate::Result<SqliteConnection> {
 }
 
 pub fn app_db_backup_dir() -> crate::Result<PathBuf> {
+	if super::DirectoryInfo::is_portable() {
+		let root = super::DirectoryInfo::portable_data_dir().ok_or_else(|| {
+			crate::ErrorKind::FSError("Could not locate portable data directory".into())
+		})?;
+		return Ok(root.join("backups").join("app-db"));
+	}
 	if let Some(path) = std::env::var_os("THESEUS_DB_BACKUP_DIR") {
 		return Ok(PathBuf::from(path));
 	}
@@ -131,11 +137,6 @@ pub fn app_db_backup_dir() -> crate::Result<PathBuf> {
 		.or_else(|| std::env::var_os("THESEUS_CONFIG_DIR"))
 	{
 		return Ok(PathBuf::from(path).join("backups").join("app-db"));
-	}
-	if crate::state::dirs::DirectoryInfo::is_portable() {
-		if let Some(p) = crate::state::dirs::DirectoryInfo::portable_data_dir() {
-			return Ok(p.join("backups").join("app-db"));
-		}
 	}
 
 	let base = dirs::data_local_dir().or_else(dirs::data_dir).ok_or(

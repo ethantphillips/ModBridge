@@ -5,7 +5,7 @@ use crate::state::content_store::{
     hash_file, input, normalize, relative_link, sync_directory,
 };
 use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::{Instance, JavaVersion};
+use crate::state::{Instance, JavaVersion, Settings};
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -193,17 +193,23 @@ async fn create_link(
     Ok(())
 }
 
+fn mapped_path(
+	path: &Path,
+	mappings: &[(PathBuf, PathBuf)],
+) -> Option<PathBuf> {
+	mappings.iter().find_map(|(from, to)| {
+		strip_directory_prefix(path, from).map(|suffix| to.join(suffix))
+	})
+}
+
 fn remap(path: &Path, mappings: &[(PathBuf, PathBuf)]) -> PathBuf {
-    let map = |path: &Path| {
-        mappings.iter().find_map(|(from, to)| {
-            strip_directory_prefix(path, from).map(|suffix| to.join(suffix))
-        })
-    };
-    map(&normalize(path))
-        .or_else(|| {
-            std::fs::canonicalize(path).ok().and_then(|path| map(&path))
-        })
-        .unwrap_or_else(|| path.to_path_buf())
+	mapped_path(&normalize(path), mappings)
+		.or_else(|| {
+			std::fs::canonicalize(path)
+				.ok()
+				.and_then(|path| mapped_path(&path, mappings))
+		})
+		.unwrap_or_else(|| path.to_path_buf())
 }
 
 fn strip_directory_prefix<'a>(
@@ -247,24 +253,24 @@ fn strip_directory_prefix<'a>(
     Some(components.as_path())
 }
 
-fn rewrite_value(value: &mut Value, mappings: &[(PathBuf, PathBuf)]) {
+fn rewrite_value(value: &mut Value, map: &impl Fn(&Path) -> PathBuf) {
     match value {
         Value::String(value) => {
             let path = Path::new(value);
             if path.is_absolute() {
-                *value = dunce::simplified(&remap(path, mappings))
+				*value = dunce::simplified(&map(path))
                     .to_string_lossy()
                     .into_owned();
             }
         }
         Value::Array(values) => {
             for value in values {
-                rewrite_value(value, mappings);
+				rewrite_value(value, map);
             }
         }
         Value::Object(values) => {
             for value in values.values_mut() {
-                rewrite_value(value, mappings);
+				rewrite_value(value, map);
             }
         }
         _ => {}
@@ -272,10 +278,68 @@ fn rewrite_value(value: &mut Value, mappings: &[(PathBuf, PathBuf)]) {
 }
 
 async fn rewrite_database_paths(
-    pool: &SqlitePool,
-    mappings: &[(PathBuf, PathBuf)],
-    checkpoint: &str,
+	pool: &SqlitePool,
+	mappings: &[(PathBuf, PathBuf)],
+	checkpoint: &str,
 ) -> crate::Result<()> {
+	let mut tx =
+		rewrite_stored_paths(pool, |path| remap(path, mappings)).await?;
+	content_store::set_setting(
+		&mut *tx,
+		"store_directory_move_copied",
+		checkpoint,
+	)
+	.await?;
+	tx.commit().await?;
+	Ok(())
+}
+
+/// A portable installation can be copied while the original is still in use.
+/// Only rebase paths in the local database. Never probe or move the old tree.
+pub(super) async fn use_portable_directory(
+	settings: &mut Settings,
+	root: &Path,
+	pool: &SqlitePool,
+) -> crate::Result<()> {
+	let mappings = [
+		settings.prev_custom_dir.as_deref(),
+		settings.custom_dir.as_deref(),
+	]
+	.into_iter()
+	.flatten()
+	.map(Path::new)
+	.filter(|old| old.is_absolute() && *old != root)
+	.flat_map(|old| {
+		MOVED_APP_DIRECTORIES.map(|dir| (old.join(dir), root.join(dir)))
+	})
+	.collect::<Vec<_>>();
+	let mut tx = if mappings.is_empty() {
+		pool.begin().await?
+	} else {
+		rewrite_stored_paths(pool, |path| {
+			mapped_path(&normalize(path), &mappings)
+				.unwrap_or_else(|| path.to_owned())
+		})
+		.await?
+	};
+	settings.custom_dir = Some(root.to_string_lossy().into_owned());
+	settings.prev_custom_dir.clone_from(&settings.custom_dir);
+	settings.update(&mut *tx).await?;
+	sqlx::query(
+		"DELETE FROM app_metadata WHERE key IN (
+			'store_directory_move', 'store_directory_move_copied', 'store_directory_move_storage'
+		)",
+	)
+	.execute(&mut *tx)
+	.await?;
+	tx.commit().await?;
+	Ok(())
+}
+
+async fn rewrite_stored_paths(
+	pool: &SqlitePool,
+	map: impl Fn(&Path) -> PathBuf,
+) -> crate::Result<sqlx::Transaction<'static, sqlx::Sqlite>> {
     let java_versions = JavaVersion::get_all_registered(pool).await?;
     let instances = instance_rows::list_instances(pool).await?;
     let mut overrides_by_instance = std::collections::HashMap::new();
@@ -288,20 +352,20 @@ async fn rewrite_database_paths(
     }
     let mut tx = pool.begin().await?;
     for (_, mut java) in java_versions {
-        java.path = dunce::simplified(&remap(Path::new(&java.path), mappings))
+		java.path = dunce::simplified(&map(Path::new(&java.path)))
             .to_string_lossy()
             .into_owned();
         java.upsert(&mut *tx).await?;
     }
     for instance in instances {
         let mut value = serde_json::to_value(&instance)?;
-        rewrite_value(&mut value, mappings);
+		rewrite_value(&mut value, &map);
         let updated: Instance = serde_json::from_value(value)?;
         let overrides = overrides_by_instance.remove(&instance.id).flatten();
         instance_rows::update_instance(&updated, &mut tx).await?;
         if let Some(overrides) = overrides {
             let mut value = serde_json::to_value(&overrides)?;
-            rewrite_value(&mut value, mappings);
+			rewrite_value(&mut value, &map);
             instance_rows::upsert_instance_launch_overrides(
                 &serde_json::from_value(value)?,
                 &mut tx,
@@ -316,7 +380,7 @@ async fn rewrite_database_paths(
     .await?;
     for job in jobs {
         let mut state: Value = serde_json::from_str(&job.state)?;
-        rewrite_value(&mut state, mappings);
+		rewrite_value(&mut state, &map);
         let state = serde_json::to_string(&state)?;
         sqlx::query!(
             "UPDATE install_jobs SET state = jsonb(?) WHERE id = ?",
@@ -326,14 +390,7 @@ async fn rewrite_database_paths(
         .execute(&mut *tx)
         .await?;
     }
-    content_store::set_setting(
-        &mut *tx,
-        "store_directory_move_copied",
-        checkpoint,
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(())
+	Ok(tx)
 }
 
 pub(crate) async fn move_app_directory(
@@ -592,4 +649,92 @@ pub(crate) async fn remove_migrated_tree(root: &Path) -> crate::Result<()> {
     }
     fs::remove_dir_all(root).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[cfg(windows)]
+	#[test]
+	fn portable_relocation_changes_drive_without_accessing_it() {
+		let mappings = [(
+			PathBuf::from(r"E:\ModBridge\data\meta"),
+			PathBuf::from(r"F:\Launcher\data\meta"),
+		)];
+		assert_eq!(
+			mapped_path(Path::new(r"\\?\E:\ModBridge\data\meta\java.exe"), &mappings),
+			Some(PathBuf::from(r"F:\Launcher\data\meta\java.exe"))
+		);
+	}
+
+	#[tokio::test]
+	async fn portable_relocation_rebases_only_local_data() -> crate::Result<()>
+	{
+		let dir = tempfile::tempdir()?;
+		let old = dir.path().join("original/data");
+		let root = dir.path().join("copy/data");
+		let missing = dir.path().join("unmounted/data");
+		for path in [&old, &root] {
+			fs::create_dir_all(path.join("profiles")).await?;
+		}
+		fs::write(old.join("profiles/world"), b"original").await?;
+		fs::write(root.join("profiles/world"), b"copy").await?;
+
+		let pool = sqlx::sqlite::SqlitePoolOptions::new()
+			.max_connections(1)
+			.connect("sqlite::memory:")
+			.await?;
+		sqlx::migrate!().run(&pool).await?;
+		let mut settings = Settings::get(&pool).await?;
+		settings.prev_custom_dir = Some(old.to_string_lossy().into_owned());
+		settings.custom_dir = Some(missing.to_string_lossy().into_owned());
+		settings.update(&pool).await?;
+		let checkpoint = serde_json::to_string(&(&old, &root))?;
+		for key in ["store_directory_move", "store_directory_move_copied"] {
+			content_store::set_setting(&pool, key, &checkpoint).await?;
+		}
+		let staging = "meta/install_job_backups/job";
+		let external = dir.path().join("other/file.mrpack");
+		let job = serde_json::json!({
+			"paths": { "staging_dir": old.join(staging) },
+			"source": external,
+		});
+		sqlx::query(
+			"INSERT INTO install_jobs (id, kind, status, state, created, modified)
+			 VALUES ('job', 'update', 'interrupted', jsonb(?), 0, 0)",
+		)
+		.bind(job.to_string())
+		.execute(&pool)
+		.await?;
+
+		for _ in 0..2 {
+			use_portable_directory(&mut settings, &root, &pool).await?;
+			settings = Settings::get(&pool).await?;
+			assert_eq!(settings.custom_dir.as_deref(), root.to_str());
+			assert_eq!(settings.prev_custom_dir, settings.custom_dir);
+		}
+		let saved: String =
+			sqlx::query_scalar("SELECT json(state) FROM install_jobs")
+				.fetch_one(&pool)
+				.await?;
+		let saved: Value = serde_json::from_str(&saved)?;
+		assert_eq!(
+			Path::new(saved["paths"]["staging_dir"].as_str().unwrap()),
+			dunce::simplified(&root.join(staging))
+		);
+		assert_eq!(
+			Path::new(saved["source"].as_str().unwrap()),
+			dunce::simplified(&external)
+		);
+		assert!(
+			content_store::setting(&pool, "store_directory_move")
+				.await?
+				.is_none()
+		);
+		assert_eq!(fs::read(old.join("profiles/world")).await?, b"original");
+		assert_eq!(fs::read(root.join("profiles/world")).await?, b"copy");
+		assert!(!missing.exists());
+		Ok(())
+	}
 }

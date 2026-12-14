@@ -24,8 +24,30 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+permissions:
+  contents: read
+
 jobs:
+  check-tag:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - id: check
+        name: Skip existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName; then
+            echo "Keeping the existing release for $GITHUB_REF_NAME"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: check-tag
+    if: ${{ !cancelled() && (needs.check-tag.result == 'skipped' || needs.check-tag.outputs.build == 'true') }}
     name: Build Windows (on Ubuntu)
     runs-on: ubuntu-latest
     env:
@@ -41,11 +63,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install cross-compilation dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y nsis lld llvm clang
+          sudo apt-get install -y nsis lld llvm clang zip
           pipx install cargo-xwin
 
       - name: Setup Rust toolchain
@@ -100,13 +123,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
 
-      - name: Build frontend
-        run: pnpm turbo run build --filter=@modrinth/app-frontend
-
       - name: Set application version and environment
+        env:
+          APP_VERSION: ${{ inputs.app-version-override }}
+          BUILD_ENVIRONMENT: ${{ inputs.environment || 'prod' }}
         run: |
-          APP_VERSION="${{ inputs.app-version-override }}"
-          if [ -z "$APP_VERSION" ]; then
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            APP_VERSION="$GITHUB_REF_NAME"
+          elif [ -z "$APP_VERSION" ]; then
             RAW_VERSION="$(git describe --tags --always 2>/dev/null || echo "0.1.0")"
             if [[ "$RAW_VERSION" =~ ^v?[0-9]+\.[0-9]+ ]]; then
               APP_VERSION="$(echo "$RAW_VERSION" | sed -E 's/-([0-9]+)-(g[0-9a-fA-F]+)$/-canary+\1.\2/')"
@@ -114,7 +138,6 @@ jobs:
               APP_VERSION="0.1.0-dev+${RAW_VERSION}"
             fi
           fi
-          BUILD_ENVIRONMENT="${{ inputs.environment || 'prod' }}"
           echo "Setting application version to $APP_VERSION"
           echo "Using environment $BUILD_ENVIRONMENT"
           dasel put -f apps/app/Cargo.toml -t string -v "${APP_VERSION#v}" 'package.version'
@@ -125,61 +148,69 @@ jobs:
             cp "packages/app-lib/.env.${BUILD_ENVIRONMENT}" packages/app-lib/.env
           fi
 
-      - name: Configure signing and updater
+      - name: Build Windows app with the updater enabled
         run: |
-          dasel delete -f apps/app/tauri-release.conf.json 'bundle.windows.signCommand' 2>/dev/null || true
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            dasel delete -f apps/app/tauri-release.conf.json 'bundle.createUpdaterArtifacts' 2>/dev/null || true
-          fi
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
-
-      - name: Build Windows app
-        run: |
+          # Sign both update archives together after packaging.
+          dasel delete -f apps/app/tauri-release.conf.json 'bundle.windows.signCommand'
+          dasel delete -f apps/app/tauri-release.conf.json 'bundle.createUpdaterArtifacts'
           pnpm --filter=@modrinth/app run tauri build \
             --target x86_64-pc-windows-msvc \
             --runner cargo-xwin \
             --config tauri-release.conf.json \
             --verbose
           sccache --show-stats
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
 
-      - name: Package portable version
+      - name: Package Windows installer and portable update
         run: |
-          mkdir -p dist/ModBridge-Portable/data
-          EXE_PATH=""
-          for f in target/x86_64-pc-windows-msvc/release/ModBridge*.exe target/release/ModBridge*.exe; do
-            if [ -f "$f" ]; then
-              EXE_PATH="$f"
-              break
+          set -euo pipefail
+          version="$(jq -er '.version' apps/app-frontend/package.json)"
+          prefix="ModBridge_${version}_x64"
+          target=target/x86_64-pc-windows-msvc/release
+          dist="$RUNNER_TEMP/windows"
+          portable="$RUNNER_TEMP/ModBridge-Portable"
+          mkdir -p "$portable/data" "$dist"
+          cp "$target/bundle/nsis/$prefix-setup.exe" "$dist/"
+          zip -0j "$dist/$prefix-setup.nsis.zip" "$dist/$prefix-setup.exe"
+          cp "$target/ModBridge.exe" "$portable/"
+          cp "$target"/build/webview2-com-sys-*/out/x64/WebView2Loader.dll "$portable/"
+          touch "$portable/.portable"
+          cat > "$portable/portable.txt" <<'EOF'
+          Extract the whole folder to a writable location and open ModBridge.exe.
+          Keep .portable and the data folder next to ModBridge.exe.
+          Updates replace the launcher and WebView2 loader in this folder.
+          EOF
+          cd "$RUNNER_TEMP"
+          zip "$dist/$prefix-portable.zip" ModBridge-Portable/{ModBridge.exe,WebView2Loader.dll,.portable,portable.txt,data/}
+
+      - name: Sign Windows downloads and update archives
+        env:
+          TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAURI_PRIVATE_KEY" ]; then
+            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+              echo "::error::A release requires the ModBridge updater signing key"
+              exit 1
             fi
-          done
-          if [ -z "$EXE_PATH" ]; then
-            echo "Error: ModBridge executable not found!"
-            exit 1
+            echo "Creating an unsigned test build"
+            exit 0
           fi
-          echo "Found ModBridge executable at: $EXE_PATH"
-          cp "$EXE_PATH" dist/ModBridge-Portable/ModBridge.exe
-          touch dist/ModBridge-Portable/.portable
-          echo "ModBridge 100% Portable Mode" > dist/ModBridge-Portable/portable.txt
-          echo "All profiles, instances, game assets, caches, settings database, logs, and WebView2 data" >> dist/ModBridge-Portable/portable.txt
-          echo "are isolated inside the adjacent data folder." >> dist/ModBridge-Portable/portable.txt
-          echo "No files will be written to %APPDATA%, %LOCALAPPDATA%, or the Windows registry." >> dist/ModBridge-Portable/portable.txt
-          (cd dist && zip -r ModBridge-Windows-Portable.zip ModBridge-Portable/)
+          for file in "$RUNNER_TEMP"/windows/ModBridge_*{.exe,.zip}; do
+            node apps/app/node_modules/@tauri-apps/cli/tauri.js signer sign "$file"
+            test -s "$file.sig"
+          done
 
       - name: Upload portable app
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ModBridge-Windows-Portable
-          path: dist/ModBridge-Windows-Portable.zip
+          path: ${{ runner.temp }}/windows/ModBridge_*-portable.zip*
+          if-no-files-found: error
 
       - name: Upload app bundles
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ModBridge-Windows-Installer
-          path: |
-            target/x86_64-pc-windows-msvc/release/bundle/nsis/ModBridge*
-            target/**/bundle/nsis/ModBridge*
-            apps/app/src-tauri/**/bundle/nsis/ModBridge*
+          path: ${{ runner.temp }}/windows/ModBridge_*-setup.*
+          if-no-files-found: error

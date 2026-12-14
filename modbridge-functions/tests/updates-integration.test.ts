@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import relay from '../src/relay/index.js'
+import updates from '../src/updates/index.js'
 import { assetPlatforms, loadUpdateManifest } from '../src/updates/manifest.js'
 import { fetchReleaseByTag, type GitHubRelease } from '../src/updates/github.js'
 import { compareSemVer, parseSemVer } from '../src/updates/semver.js'
@@ -85,39 +86,83 @@ describe('Relay updater', () => {
 		expect(manifest.release_notes_url).toBe(`${origin}/updates/manifest/1.2.0`)
 	})
 
-	it('preserves published signatures and platform mappings while rewriting release assets', async () => {
-		const releaseWithManifest: GitHubRelease = {
-			...release,
-			assets: [
-				...release.assets,
+	it.each([
+		{ service: updates, base: 'https://updates.modbridge.internal' },
+		{ service: relay, base: `${origin}/updates` },
+	])(
+		'keeps installed and portable Windows updates separate through $base',
+		async ({ service, base }) => {
+			const archives = [
 				{
-					name: 'latest.json',
-					browser_download_url: `${baseDownload}/latest.json`,
-					size: 500,
-					content_type: 'application/json',
+					target: 'windows-x86_64',
+					name: 'ModBridge_1.2.0_x64-setup.nsis.zip',
+					signature: 'installer-signature',
+					bytes: Uint8Array.of(0x50, 0x4b, 3, 4, 0xff),
 				},
-			],
-		}
-		vi.stubGlobal(
-			'fetch',
-			vi.fn().mockResolvedValue(
-				Response.json({
-					platforms: {
-						'windows-x86_64': {
-							url: release.assets[0].browser_download_url,
-							signature: 'published-signature',
-						},
+				{
+					target: 'windows-x86_64-portable',
+					name: 'ModBridge_1.2.0_x64-portable.zip',
+					signature: 'portable-signature',
+					bytes: Uint8Array.of(0x50, 0x4b, 3, 4, 0, 0xfe),
+				},
+			]
+			const latest = {
+				version: '1.2.0',
+				platforms: Object.fromEntries(
+					archives.map(({ target, name, signature }) => [
+						target,
+						{ url: `${baseDownload}/${name}`, signature },
+					]),
+				),
+			}
+			const releaseWithManifest: GitHubRelease = {
+				...release,
+				assets: [
+					...archives.map(({ name, bytes }) => ({
+						name,
+						browser_download_url: `${baseDownload}/${name}`,
+						size: bytes.length,
+						content_type: 'application/zip',
+					})),
+					{
+						name: 'latest.json',
+						browser_download_url: `${baseDownload}/latest.json`,
+						size: JSON.stringify(latest).length,
+						content_type: 'application/json',
 					},
-				}),
-			),
-		)
-		const manifest = await loadUpdateManifest(releaseWithManifest, `${origin}/updates`)
-		expect(manifest.platforms['windows-x86_64']).toEqual({
-			url: `${origin}/updates/download/1.2.0/windows-x86_64/${release.assets[0].name}`,
-			signature: 'published-signature',
-			size: 100,
-		})
-	})
+				],
+			}
+			vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+				if (url.endsWith('/releases?per_page=100')) return Response.json([releaseWithManifest])
+				if (url.endsWith('/tags/1.2.0')) return new Response(null, { status: 404 })
+				if (url.endsWith('/tags/v1.2.0')) return Response.json(releaseWithManifest)
+				if (url === `${baseDownload}/latest.json`) return Response.json(latest)
+				const archive = archives.find(({ name }) => url === `${baseDownload}/${name}`)
+				if (!archive) throw new Error(`Unexpected URL ${url}`)
+				return new Response(init.method === 'HEAD' ? null : archive.bytes, {
+					headers: { 'content-length': String(archive.bytes.length) },
+				})
+			})
+			const response = await service.fetch(new Request(`${base}/updates.json`))
+			expect(response.status).toBe(200)
+			expect(response.headers.get('cache-control')).toBe('public, max-age=300')
+			const manifest = await response.json()
+			expect(manifest.version).toBe('1.2.0')
+			expect(Object.keys(manifest.platforms).sort()).toEqual(archives.map(({ target }) => target))
+			for (const { target, name, signature, bytes } of archives) {
+				const url = `${base}/download/1.2.0/${target}/${name}`
+				expect(manifest.platforms[target]).toEqual({ url, signature, size: bytes.length })
+				const head = await service.fetch(new Request(url, { method: 'HEAD' }))
+				expect(head.status).toBe(200)
+				expect(head.body).toBeNull()
+				expect(head.headers.get('content-length')).toBe(String(bytes.length))
+				const download = await service.fetch(new Request(url))
+				expect(download.status).toBe(200)
+				expect(download.headers.get('content-length')).toBe(String(bytes.length))
+				expect(new Uint8Array(await download.arrayBuffer())).toEqual(bytes)
+			}
+		},
+	)
 
 	it('refuses a published updater asset outside its release', async () => {
 		const releaseWithManifest: GitHubRelease = {

@@ -16,6 +16,8 @@ mod api;
 #[cfg(target_os = "macos")]
 mod macos;
 
+#[cfg(all(feature = "updater", any(windows, test)))]
+mod portable_update;
 #[cfg(feature = "updater")]
 mod updater_impl;
 #[cfg(not(feature = "updater"))]
@@ -71,6 +73,11 @@ fn show_window(app: tauri::AppHandle) {
 #[tauri::command]
 fn is_dev() -> bool {
 	cfg!(debug_assertions)
+}
+
+#[tauri::command]
+fn is_portable() -> bool {
+	env::var("MODBRIDGE_PORTABLE").as_deref() == Ok("1")
 }
 
 #[tauri::command]
@@ -136,7 +143,21 @@ async fn set_restart_after_pending_update(
 // if Tauri app is called with arguments, then those arguments will be treated as commands
 // ie: deep links or filepaths for .mrpacks
 fn main() {
-	// 100% Portable Mode Initialization
+	#[cfg(all(windows, feature = "updater"))]
+	match portable_update::run_if_helper() {
+		Ok(true) => return,
+		Ok(false) => {}
+		Err(err) => {
+			let _ = DialogBuilder::message()
+				.set_level(MessageLevel::Error)
+				.set_title("ModBridge portable update")
+				.set_text(format!("Could not complete the portable update.\n{err}"))
+				.alert()
+				.show();
+			std::process::exit(1);
+		}
+	}
+
 	let is_portable_flag =
 		std::env::args().any(|arg| arg == "--portable" || arg == "-p");
 	let is_portable_env = std::env::var("MODBRIDGE_PORTABLE")
@@ -156,6 +177,8 @@ fn main() {
 	if is_portable_flag || is_portable_env || is_portable_marker {
 		if let Ok(exe_path) = std::env::current_exe() {
 			if let Some(exe_dir) = exe_path.parent() {
+				#[cfg(all(windows, feature = "updater"))]
+				portable_update::cleanup(exe_dir);
 				let data_dir = if exe_dir.join("portable_data").is_dir() {
 					exe_dir.join("portable_data")
 				} else {
@@ -372,6 +395,7 @@ fn main() {
 		.invoke_handler(tauri::generate_handler![
 			initialize_state,
 			is_dev,
+			is_portable,
 			are_updates_enabled,
 			get_update_size,
 			check_for_update,
@@ -410,7 +434,7 @@ fn main() {
                             s.restart_after_pending_update.load(Ordering::Relaxed)
                         })
                         .unwrap_or(false);
-                    if let Some((update, data)) = &*update_data.0.lock().unwrap()
+                    if let Some((update, payload)) = update_data.0.lock().unwrap().take()
                     {
                         fn set_changelog_toast(version: Option<String>) {
                             let toast_result: theseus::Result<()> = tauri::async_runtime::block_on(async move {
@@ -436,26 +460,11 @@ fn main() {
 						if State::get_if_initialized().is_some() {
 							set_changelog_toast(is_major_update.then(|| update.version.clone()));
 						}
-                        let update = if should_restart {
-                            (**update).clone()
-                        } else {
-                            (**update).clone().restart_after_install(false)
-                        };
-                        match update.install(data) {
-                            Ok(()) => {
-                                if should_restart {
-                                    tracing::info!(
-                                        "Pending update installed successfully (version {}); restarting because user requested reload",
-                                        update.version
-                                    );
-                                    app.restart();
-                                } else {
-                                    tracing::info!(
-                                        "Pending update installed successfully (version {}); exiting without relaunch (user did not request reload)",
-                                        update.version
-                                    );
-                                }
-                            }
+						match payload.install(&update, should_restart) {
+							Ok(InstallOutcome::Restart) => app.restart(),
+							Ok(InstallOutcome::Exit) => {
+								tracing::info!("Handed off update to version {}", update.version);
+							}
                             Err(e) => {
                                 tracing::error!(
                                     "Pending update install failed (version {}): {e}",
