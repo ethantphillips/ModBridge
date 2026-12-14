@@ -15,7 +15,7 @@ use tokio::time::Instant;
 #[derive(Default)]
 pub struct PendingUpdateData(pub Mutex<Option<(Arc<Update>, Vec<u8>)>>);
 
-const UPDATE_SERVICE: &str = "https://br-divine-snow-ahjav8i1-updates.compute.c-3.us-east-1.aws.neon.tech";
+const UPDATE_SERVICE: &str = "https://br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech";
 
 fn is_update_service_url(url: &url::Url) -> bool {
 	theseus::is_relay_url(url.as_str())
@@ -255,10 +255,10 @@ mod tests {
 		}
 		for url in [
 			"https://github.com/ethantphillips/ModBridge/releases/latest",
-			"https://br-divine-snow-ahjav8i1-updates.compute.c-3.us-east-1.aws.neon.tech.evil.invalid/file",
-			"https://user@br-divine-snow-ahjav8i1-updates.compute.c-3.us-east-1.aws.neon.tech/file",
-			"https://br-divine-snow-ahjav8i1-updates.compute.c-3.us-east-1.aws.neon.tech:444/file",
-			"http://br-divine-snow-ahjav8i1-updates.compute.c-3.us-east-1.aws.neon.tech/file",
+			"https://br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech.evil.invalid/file",
+			"https://user@br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech/file",
+			"https://br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech:444/file",
+			"http://br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech/file",
 		] {
 			assert!(
 				!is_update_service_url(&url::Url::parse(url).unwrap()),

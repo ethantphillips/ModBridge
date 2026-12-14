@@ -25,10 +25,19 @@ use uuid::Uuid;
 
 use super::MinecraftProfile;
 
-pub async fn migrate_legacy_data<'a, E>(exec: E) -> crate::Result<()>
+const LEGACY_APP_ID: &str = "com.modrinth.theseus";
+
+pub async fn migrate_legacy_data<'a, E>(
+	app_identifier: &str,
+	exec: E,
+) -> crate::Result<()>
 where
     E: sqlx::Executor<'a, Database = sqlx::Sqlite> + Copy,
 {
+	if app_identifier != LEGACY_APP_ID || super::DirectoryInfo::is_portable() {
+		return Ok(());
+	}
+
     let mut settings = state::Settings::get(exec).await?;
 
     if settings.migrated {
@@ -696,7 +705,19 @@ struct LegacySettings {
 }
 
 fn default_settings_dir() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("com.modrinth.theseus"))
+	Some(dirs::config_dir()?.join(LEGACY_APP_ID))
+}
+
+#[cfg(test)]
+mod tests {
+	#[tokio::test]
+	async fn modbridge_skips_legacy_import_before_reading_settings() {
+		let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
+		pool.close().await;
+		for identifier in ["ModBridge", "ModBridge-dev-test"] {
+			super::migrate_legacy_data(identifier, &pool).await.unwrap();
+		}
+	}
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]

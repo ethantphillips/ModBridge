@@ -28,7 +28,7 @@ const SERVICE_ROUTES: Record<string, string> = {
 	'avatars1.githubusercontent.com': '/github-avatars1',
 	'avatars2.githubusercontent.com': '/github-avatars2',
 	'avatars3.githubusercontent.com': '/github-avatars3',
-	'br-divine-snow-ahjav8i1-updates.compute.c-3.us-east-1.aws.neon.tech': '/updates',
+	'br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech': '/updates',
 }
 
 export function createRelayUrlResolver(baseUrl: string): (url: string) => string {

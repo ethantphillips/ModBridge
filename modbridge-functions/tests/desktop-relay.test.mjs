@@ -1,5 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { parseEnv } from 'node:util'
+
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import plugins from '../../apps/app/capabilities/plugins.json'
+import release from '../../apps/app/tauri-release.conf.json'
+import desktop from '../../apps/app/tauri.conf.json'
 import {
 	createRelayUrlResolver,
 	rewriteServiceUrls,
@@ -147,6 +153,31 @@ describe('WebSocket reconnects and diagnostics', () => {
 })
 
 describe('desktop Relay URL policy', () => {
+	it('keeps production service URLs in sync with the desktop network permissions', async () => {
+		vi.stubEnv('MODBRIDGE_RELAY_BASE_URL', '')
+		vi.stubEnv('VITE_MODBRIDGE_RELAY_BASE_URL', '')
+		const { config, resolveRelayUrl } = await import('../../apps/app-frontend/src/config.ts')
+		const production = parseEnv(
+			readFileSync(new URL('../../packages/app-lib/.env.prod', import.meta.url), 'utf8'),
+		)
+		const base = production.MODBRIDGE_RELAY_BASE_URL
+		const socket = new URL(production.MODRINTH_SOCKET_URL).origin
+		const manifest = new URL(release.plugins.updater.endpoints[0])
+		const csp = desktop.app.security.csp
+		const http = plugins.permissions.find((permission) => permission.identifier === 'http:default')
+
+		expect(config.relayBaseUrl).toBe(base)
+		expect(socket).toBe(base.replace('https:', 'wss:'))
+		expect(resolveRelayUrl(manifest.href)).toBe(`${base}/updates/updates.json`)
+		expect(csp['connect-src'].split(' ')).toEqual(
+			expect.arrayContaining([base, socket, manifest.origin]),
+		)
+		expect(csp['font-src']).toContain(base)
+		expect(http.allow.map(({ url }) => url).sort()).toEqual(
+			[`${base}/*`, `${manifest.origin}/*`].sort(),
+		)
+	})
+
 	it.each([
 		['https://api.modrinth.com/v3/project/sodium', '/api/v3/project/sodium'],
 		['https://cdn.modrinth.com/icon.png?q=small', '/cdn/icon.png?q=small'],

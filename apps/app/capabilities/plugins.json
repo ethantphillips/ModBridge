@@ -23,10 +23,10 @@
 			"identifier": "http:default",
 			"allow": [
 				{
-					"url": "https://br-divine-snow-ahjav8i1-relay.compute.c-3.us-east-1.aws.neon.tech/*"
+					"url": "https://br-mute-sun-avpguohr-relay.compute.c-11.us-east-1.aws.neon.tech/*"
 				},
 				{
-					"url": "https://br-divine-snow-ahjav8i1-updates.compute.c-3.us-east-1.aws.neon.tech/*"
+					"url": "https://br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech/*"
 				}
 			]
 		},

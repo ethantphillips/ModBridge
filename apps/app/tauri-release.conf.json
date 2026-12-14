@@ -31,9 +31,9 @@
 	},
 	"plugins": {
 		"updater": {
-			"pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIwMzM5QkE0M0FCOERBMzkKUldRNTJyZzZwSnN6SUdPRGdZREtUUGxMblZqeG9OVHYxRUlRTzJBc2U3MUNJaDMvZDQ1UytZZmYK",
+			"pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc2NDlBNDY2NDQ0ODE5MEQKUldRTkdVaEVacVJKZGdaOGNMek55V0tlNURrWkFmTU9QMmxjM3JwV2k5VTR2YitrODZiN2pZVm4K",
 			"endpoints": [
-				"https://br-divine-snow-ahjav8i1-updates.compute.c-3.us-east-1.aws.neon.tech/updates.json"
+				"https://br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech/updates.json"
 			],
 			"windows": {
 				"installMode": "quiet"

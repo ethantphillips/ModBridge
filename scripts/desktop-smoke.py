@@ -185,7 +185,7 @@ def main():
 			if args.probe_relay:
 				print('WEBVIEW_RELAY_PROBE_START', flush=True)
 				probe = inspector.run("""
-					const relay='https://br-divine-snow-ahjav8i1-relay.compute.c-3.us-east-1.aws.neon.tech';
+					const relay='https://br-mute-sun-avpguohr-relay.compute.c-11.us-east-1.aws.neon.tech';
 					const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),4000);
 					const fetchProbe=fetch(relay+'/health?desktop-proxy-smoke',{signal:controller.signal}).then(r=>({status:r.status})).catch(()=>({blocked:true})).finally(()=>clearTimeout(timer));
 					const imageProbe=new Promise(resolve=>{const image=new Image();const done=result=>{clearTimeout(timeout);resolve(result)};const timeout=setTimeout(()=>done({timeout:true}),4000);image.onload=()=>done({loaded:true});image.onerror=()=>done({blocked:true});image.src=relay+'/launcher-files/assets/steve_head.png?desktop-proxy-smoke'});

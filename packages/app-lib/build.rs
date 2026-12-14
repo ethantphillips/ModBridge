@@ -87,7 +87,7 @@ fn set_env() {
 		.map(String::as_str)
 		.filter(|value| !value.trim().is_empty())
 		.unwrap_or(
-			"https://br-divine-snow-ahjav8i1-relay.compute.c-3.us-east-1.aws.neon.tech",
+			"https://br-mute-sun-avpguohr-relay.compute.c-11.us-east-1.aws.neon.tech",
 		);
 	let relay = url::Url::parse(relay_base)
 		.expect("MODBRIDGE_RELAY_BASE_URL must be a valid URL");

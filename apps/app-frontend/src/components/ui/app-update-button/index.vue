@@ -51,23 +51,12 @@ const messages = defineMessages({
 })
 
 const {
-	downloading,
+	downloading: isUpdateDownloading,
 	downloadPercent,
-	downloadProgress,
 	finishedDownloading,
-	isVisible: isUpdateVisible,
-	metered,
+	isVisible: showUpdatePill,
 	restarting,
 } = appUpdateState
-
-const isUpdateDownloading = computed(
-	() =>
-		downloading.value ||
-		(downloadProgress.value > 0 && downloadProgress.value < 1 && !finishedDownloading.value),
-)
-const showUpdatePill = computed(
-	() => isUpdateVisible.value && (finishedDownloading.value || metered.value),
-)
 const animateReadyPill = ref(false)
 const updateLabel = computed(() => {
 	if (isUpdateDownloading.value) {

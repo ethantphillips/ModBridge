@@ -20,8 +20,8 @@ from urllib.parse import urlsplit
 
 
 RELAY_HOSTS = {
-	"br-divine-snow-ahjav8i1-relay.compute.c-3.us-east-1.aws.neon.tech",
-	"br-divine-snow-ahjav8i1-updates.compute.c-3.us-east-1.aws.neon.tech",
+	"br-mute-sun-avpguohr-relay.compute.c-11.us-east-1.aws.neon.tech",
+	"br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech",
 }
 
 

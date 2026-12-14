@@ -102,17 +102,17 @@
 			"capabilities": ["core", "plugins"],
 			"csp": {
 				"default-src": "'self' customprotocol: asset:",
-				"connect-src": "ipc: http://ipc.localhost https://br-divine-snow-ahjav8i1-relay.compute.c-3.us-east-1.aws.neon.tech https://br-divine-snow-ahjav8i1-updates.compute.c-3.us-east-1.aws.neon.tech wss://br-divine-snow-ahjav8i1-relay.compute.c-3.us-east-1.aws.neon.tech 'self' data: blob:",
+				"connect-src": "ipc: http://ipc.localhost https://br-mute-sun-avpguohr-relay.compute.c-11.us-east-1.aws.neon.tech https://br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech wss://br-mute-sun-avpguohr-relay.compute.c-11.us-east-1.aws.neon.tech 'self' data: blob:",
 				"font-src": [
 					"'self'",
-					"https://br-divine-snow-ahjav8i1-relay.compute.c-3.us-east-1.aws.neon.tech",
+					"https://br-mute-sun-avpguohr-relay.compute.c-11.us-east-1.aws.neon.tech",
 					"data:"
 				],
-				"img-src": "https://br-divine-snow-ahjav8i1-relay.compute.c-3.us-east-1.aws.neon.tech https://br-divine-snow-ahjav8i1-updates.compute.c-3.us-east-1.aws.neon.tech 'self' asset: http://asset.localhost blob: data:",
+				"img-src": "https://br-mute-sun-avpguohr-relay.compute.c-11.us-east-1.aws.neon.tech https://br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech 'self' asset: http://asset.localhost blob: data:",
 				"style-src": "'unsafe-inline' 'self'",
 				"script-src": "'self'",
 				"frame-src": "'self'",
-				"media-src": "https://br-divine-snow-ahjav8i1-relay.compute.c-3.us-east-1.aws.neon.tech https://br-divine-snow-ahjav8i1-updates.compute.c-3.us-east-1.aws.neon.tech 'self' blob: data:"
+				"media-src": "https://br-mute-sun-avpguohr-relay.compute.c-11.us-east-1.aws.neon.tech https://br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech 'self' blob: data:"
 			}
 		}
 	}

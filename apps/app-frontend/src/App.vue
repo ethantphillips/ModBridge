@@ -1790,9 +1790,9 @@ async function checkUpdates() {
 	}
 
 	async function performCheck() {
-		const update = await invoke('check_for_update')
+		const candidate = await invoke('check_for_update')
 		const selection = await selectUpdateResource(
-			update,
+			candidate,
 			availableUpdate.value,
 			downloading.value,
 			(rid) => invoke('plugin:resources|close', { rid }),
@@ -1809,7 +1809,7 @@ async function checkUpdates() {
 			return
 		}
 
-		if (selection === 'known') {
+		if (selection === 'known' && (downloading.value || finishedDownloading.value)) {
 			console.log('Update is already known')
 			scheduleDelayedUpdatePopup()
 			return
@@ -1819,12 +1819,14 @@ async function checkUpdates() {
 			return
 		}
 
+		const update = availableUpdate.value
 		console.log(`Update ${update.version} is available.`)
 
 		metered.value = await isNetworkMetered()
+		if (downloading.value || finishedDownloading.value) return
 		if (!metered.value) {
 			console.log('Starting download of update')
-			downloadUpdate(update)
+			void downloadUpdate(update)
 		} else {
 			console.log(`Metered connection detected, not auto-downloading update.`)
 			markAppUpdateActionable(update.version)
@@ -1888,7 +1890,7 @@ async function downloadUpdate(versionToDownload) {
 		return
 	}
 
-	if (downloading.value || appUpdateDownload.progress.value !== 0) {
+	if (downloading.value || finishedDownloading.value) {
 		console.error(`Update ${versionToDownload.version} already downloading`)
 		return
 	}
@@ -1897,30 +1899,22 @@ async function downloadUpdate(versionToDownload) {
 	downloading.value = true
 
 	try {
-		enqueueUpdateForInstallation(versionToDownload.rid)
-			.then(() => {
-				downloading.value = false
-				finishedDownloading.value = true
-				unlistenUpdateDownload?.()
-				unlistenUpdateDownload = null
-				console.log('Finished downloading!')
-				markAppUpdateActionable(versionToDownload.version, 'downloaded')
-				scheduleDelayedUpdatePopup()
-			})
-			.catch((e) => {
-				downloading.value = false
-				appUpdateDownload.progress.value = 0
-				handleError(e)
-			})
 		unlistenUpdateDownload = await subscribeToDownloadProgress(
 			appEvents,
 			appUpdateDownload,
 			versionToDownload.version,
 		)
+		await enqueueUpdateForInstallation(versionToDownload.rid)
+		finishedDownloading.value = true
+		markAppUpdateActionable(versionToDownload.version, 'downloaded')
+		scheduleDelayedUpdatePopup()
 	} catch (e) {
-		downloading.value = false
-		appUpdateDownload.progress.value = 0
 		handleError(e)
+	} finally {
+		unlistenUpdateDownload?.()
+		unlistenUpdateDownload = null
+		if (!finishedDownloading.value) appUpdateDownload.progress.value = 0
+		downloading.value = false
 	}
 }
 
@@ -1942,7 +1936,7 @@ async function installUpdate() {
 setAppUpdateActions({
 	download: downloadAvailableUpdate,
 	install: installUpdate,
-	changelog: () => openUrl('https://modrinth.com/news/changelog?filter=app'),
+	changelog: () => openUrl('https://github.com/ethantphillips/ModBridge/releases'),
 })
 
 async function openModrinthProjectLinkInApp(parsed) {

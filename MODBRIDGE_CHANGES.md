@@ -159,7 +159,7 @@ When proxying JSON responses from allowlisted services (such as version manifest
 
 ### Target Neon Project
 - **Project Name / ID**: `morning-bird-71929748`
-- **Branch**: `production`
+- **Branch**: `production` (`br-mute-sun-avpguohr`)
 
 ### Prerequisites
 - Node.js 24 for the deployed runtime, and a current authenticated Neon CLI or connector.
@@ -212,8 +212,8 @@ MODBRIDGE_UPDATE_BASE_URL=https://<your-updates-function-url>
 
 The default approved hosts are:
 
-- `br-divine-snow-ahjav8i1-relay.compute.c-3.us-east-1.aws.neon.tech`
-- `br-divine-snow-ahjav8i1-updates.compute.c-3.us-east-1.aws.neon.tech`
+- `br-mute-sun-avpguohr-relay.compute.c-11.us-east-1.aws.neon.tech`
+- `br-mute-sun-avpguohr-updates.compute.c-11.us-east-1.aws.neon.tech`
 
 Custom Relay origins require matching native CSP and HTTP capability configuration at build time. `MODBRIDGE_UPDATE_BASE_URL` must select an approved service base; use `<relay>/updates` for the combined Relay handler. Linux and Windows webviews honor supported inherited proxy settings, and native sockets use HTTP CONNECT through the inherited proxy while retaining TLS verification.
 

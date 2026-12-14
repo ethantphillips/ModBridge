@@ -433,7 +433,9 @@ fn main() {
 						let is_major_update = major.zip(minor).is_some_and(|version| {
 							version > (current_version.major, current_version.minor)
 						});
-						set_changelog_toast(is_major_update.then(|| update.version.clone()));
+						if State::get_if_initialized().is_some() {
+							set_changelog_toast(is_major_update.then(|| update.version.clone()));
+						}
                         let update = if should_restart {
                             (**update).clone()
                         } else {
