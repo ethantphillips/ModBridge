@@ -136,7 +136,7 @@ impl StagedUpdate {
 			command.arg("--restart");
 		}
 		command.spawn()?;
-		self.dir.keep();
+		let _ = self.dir.keep();
 		Ok(())
 	}
 }
