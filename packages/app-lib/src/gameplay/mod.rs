@@ -5,6 +5,7 @@ mod transport;
 use transport::Activity;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,6 +17,12 @@ const ENDPOINT: &str =
 	"br-mute-sun-avpguohr-gameplay.compute.c-11.us-east-1.aws.neon.tech";
 const SERVER_HEADER: &str = "x-modbridge-server";
 const DEFAULT_HOST: Option<&str> = option_env!("MODBRIDGE_GAMEPLAY_HOST");
+const DEFAULT_HASH: Option<&str> =
+	option_env!("MODBRIDGE_GAMEPLAY_HOST_SHA256");
+const HASH_PREFIX: &str = "sha256:";
+#[cfg(test)]
+const TEST_ROUTE: &str =
+	"sha256:89606f69eaf5235d1d8f5ab93e033a7ef9a88014831461e7b7bd87fea59b086f";
 const SERVER_ERROR: &str = "The relay is unavailable for this server.";
 const STORE_ERROR: &str = "Could not save relay settings. Check the permissions on the ModBridge data folder.";
 const CONFIG_ERROR: &str =
@@ -26,6 +33,29 @@ const SAVED: &str = "gameplay.json";
 const START: &str = "exaroton-start.dat";
 
 type Outcome<T> = Result<T, &'static str>;
+
+fn default_route() -> Option<String> {
+	DEFAULT_HASH
+		.map(|digest| format!("{HASH_PREFIX}{digest}"))
+		.or_else(|| DEFAULT_HOST.map(str::to_owned))
+}
+
+/// A public build can recognize a name entered in Minecraft without
+/// learning it from a directory service or storing it in launcher settings.
+fn matched_host(route: &str, entered: &str) -> Option<String> {
+	let name = entered.strip_suffix('.').unwrap_or(entered);
+	if let Some(hash) = route.strip_prefix(HASH_PREFIX) {
+		let name = name.to_ascii_lowercase();
+		if name.starts_with(HASH_PREFIX)
+			|| Target::minecraft(&name).validate().is_err()
+		{
+			return None;
+		}
+		return (format!("{:x}", Sha256::digest(name.as_bytes())) == hash)
+			.then_some(name);
+	}
+	name.eq_ignore_ascii_case(route).then(|| route.to_owned())
+}
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 struct Target {
@@ -42,6 +72,15 @@ impl Target {
 	}
 
 	fn validate(&self) -> Outcome<()> {
+		if let Some(hash) = self.host.strip_prefix(HASH_PREFIX) {
+			return (self.port == 25565
+				&& hash.len() == 64
+				&& hash
+					.bytes()
+					.all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+			.then_some(())
+			.ok_or(CONFIG_ERROR);
+		}
 		if self.port == 0
 			|| self.host.len() > 253
 			|| !self.host.contains('.')
@@ -61,7 +100,7 @@ impl Target {
 
 	fn matches(&self, host: &str, port: u16) -> bool {
 		(port == 25565 || port == self.port)
-			&& host.trim_end_matches('.').eq_ignore_ascii_case(&self.host)
+			&& matched_host(&self.host, host).is_some()
 	}
 }
 
@@ -219,6 +258,10 @@ impl Settings {
 
 impl Runtime {
 	fn status(&self) -> Status {
+		let visible = self
+			.saved
+			.as_ref()
+			.filter(|s| !s.target.host.starts_with(HASH_PREFIX));
 		let local_port = self
 			.active
 			.as_ref()
@@ -234,8 +277,8 @@ impl Runtime {
 				.map(|a| *a.activity.borrow())
 				.unwrap_or(Activity::Idle),
 			configured: self.saved.is_some(),
-			local_port,
-			host: self.saved.as_ref().map(|s| s.target.host.clone()),
+			local_port: visible.and(local_port),
+			host: visible.map(|s| s.target.host.clone()),
 			port: self.saved.as_ref().map(|s| s.target.port),
 			error: self.error.or_else(|| {
 				(self.active.is_some() && local_port.is_none())
@@ -327,6 +370,11 @@ impl Runtime {
 		let settings: Settings =
 			serde_json::from_slice(&data).map_err(|_| STORE_ERROR)?;
 		settings.target.validate()?;
+		if settings.target.host.starts_with(HASH_PREFIX)
+			&& Some(settings.target.host.as_str()) != default_host
+		{
+			return Err(CONFIG_ERROR);
+		}
 		// Strip the obsolete encrypted relay key when upgrading a test profile.
 		if serde_json::from_slice::<serde_json::Value>(&data)
 			.is_ok_and(|v| v.get("credential").is_some())
@@ -353,14 +401,17 @@ impl Runtime {
 			self.saved = disabled;
 			return Ok(());
 		}
-		let host = DEFAULT_HOST
-			.or_else(|| {
-				self.saved
-					.as_ref()
-					.map(|settings| settings.target.host.as_str())
-			})
+		let host = self
+			.saved
+			.as_ref()
+			.map(|s| s.target.host.clone())
+			.or_else(default_route)
 			.ok_or(SERVER_ERROR)?;
-		let target = fetch_target(host).await?;
+		let target = if host.starts_with(HASH_PREFIX) {
+			Target::minecraft(&host)
+		} else {
+			fetch_target(&host).await?
+		};
 		if self.start.is_some()
 			&& self
 				.saved
@@ -378,7 +429,7 @@ impl Runtime {
 
 pub async fn restore(dir: &Path) {
 	let mut relay = RELAY.lock().await;
-	relay.error = relay.restore(dir, DEFAULT_HOST).await.err();
+	relay.error = relay.restore(dir, default_route().as_deref()).await.err();
 	if relay.saved.is_some() && dir.join(START).exists() {
 		match std::fs::read(dir.join(START))
 			.ok()
@@ -440,12 +491,23 @@ pub async fn set(dir: &Path, enabled: bool) -> Status {
 	relay.status()
 }
 
-pub(crate) async fn quick_play_port(host: &str, port: u16) -> Option<u16> {
+pub(crate) async fn quick_play_endpoint(
+	host: &str,
+	port: u16,
+) -> Option<(String, u16)> {
 	let relay = RELAY.lock().await;
 	let target = &relay.saved.as_ref()?.target;
 	let active = relay.active.as_ref()?;
-	(target.matches(host, port) && !active.task.is_finished())
-		.then_some(active.port)
+	if !target.matches(host, port) || active.task.is_finished() {
+		return None;
+	}
+	// The Java agent directs a matching hostname to loopback while keeping
+	// the original DNS name in the handshake for verification.
+	if target.host.starts_with(HASH_PREFIX) {
+		Some((host.to_owned(), port))
+	} else {
+		Some(("127.0.0.1".to_owned(), active.port))
+	}
 }
 
 #[cfg(test)]
@@ -471,6 +533,50 @@ mod tests {
 		assert!(!first.status().enabled);
 		assert!(!route_path(path).exists());
 		assert!(!path.join(SAVED).exists());
+	}
+
+	#[tokio::test]
+	async fn pinned_route_stays_private_and_respects_opt_out() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path();
+		let mut runtime = Runtime::default();
+		runtime.restore(path, Some(TEST_ROUTE)).await.unwrap();
+		let status = runtime.status();
+		assert!(status.enabled && status.configured);
+		assert!(status.host.is_none() && status.local_port.is_none());
+		assert!(!serde_json::to_string(&status).unwrap().contains(TEST_ROUTE));
+		let port = runtime.active.as_ref().unwrap().port;
+		assert_eq!(
+			std::fs::read_to_string(route_path(path)).unwrap(),
+			format!("{TEST_ROUTE}\n25565\n{port}\n")
+		);
+		let target = &runtime.saved.as_ref().unwrap().target;
+		assert!(target.matches("PLAY.Example.org.", 25565));
+		assert!(!target.matches("play.example.org", 25113));
+		assert!(!target.matches("other.example.org", 25565));
+		runtime.apply(path, false).await.unwrap();
+		let mut restored = Runtime::default();
+		restored.restore(path, Some(TEST_ROUTE)).await.unwrap();
+		assert!(!restored.status().enabled && !route_path(path).exists());
+		restored.apply(path, true).await.unwrap();
+		assert!(restored.status().enabled && restored.status().host.is_none());
+		restored.stop().await;
+		assert!(
+			!std::fs::read_to_string(path.join(SAVED))
+				.unwrap()
+				.contains("play.example.org")
+		);
+	}
+
+	#[test]
+	fn invalid_public_routes_fail_closed() {
+		for hash in ["a".repeat(63), "A".repeat(64), "g".repeat(64)] {
+			assert!(
+				Target::minecraft(&format!("sha256:{hash}"))
+					.validate()
+					.is_err()
+			);
+		}
 	}
 
 	#[tokio::test]

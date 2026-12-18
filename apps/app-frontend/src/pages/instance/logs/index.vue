@@ -1,6 +1,14 @@
 <template>
 	<div class="flex flex-col gap-4 h-full">
-		<ConsolePageLayout />
+		<ConsolePageLayout>
+			<template #footer>
+				<ServiceLogReport
+					:lines="logLines"
+					:kind="isLive ? 'live' : 'saved'"
+					:disabled="reportDisabled"
+				/>
+			</template>
+		</ConsolePageLayout>
 	</div>
 </template>
 
@@ -20,20 +28,21 @@ import { delete_logs_by_filename, get_output_by_filename } from '@/helpers/logs.
 
 import { injectInstancePage } from '../instance-context'
 import { instanceKeys } from '../query-options'
+import ServiceLogReport from './ServiceLogReport.vue'
 
 const client = injectModrinthClient()
 const { handleError } = injectNotificationManager()
 const instancePage = injectInstancePage()
 const instanceId = instancePage.instanceId
+const consoleInstanceId = instanceId.value
 const {
 	liveConsole,
 	historicalConsole,
 	hydrate,
 	getHistoricalLogs,
-	getHistoricalContent,
 	invalidate,
 	clearLive,
-} = useInstanceConsole(instanceId.value)
+} = useInstanceConsole(consoleInstanceId)
 
 const consoleHydrationQuery = useQuery({
 	queryKey: computed(() => instanceKeys.console(instanceId.value)),
@@ -92,6 +101,15 @@ const filteredLogs = computed(() =>
 		: logs.value,
 )
 
+watch(filteredLogs, (next, previous) => {
+	const selected = previous[selectedLogIndex.value]
+	if (!selected || selected.live) return
+	const index = next.findIndex(
+		(log) => log.log_type === selected.log_type && log.filename === selected.filename,
+	)
+	selectedLogIndex.value = Math.max(0, index)
+})
+
 const logSources = computed(() =>
 	filteredLogs.value.map((l, i) => ({
 		id: String(i),
@@ -126,6 +144,15 @@ async function analyseForCrash() {
 }
 
 const selectedLog = computed(() => filteredLogs.value[selectedLogIndex.value])
+const loadingLog = ref(false)
+const reportDisabled = computed(
+	() =>
+		instanceId.value !== consoleInstanceId ||
+		instancePage.offline.value ||
+		!selectedLog.value ||
+		loadingLog.value ||
+		!logLines.value.some((line) => /\S/.test(line.text)),
+)
 
 const deleteDisabled = computed(() => {
 	const log = selectedLog.value
@@ -148,7 +175,7 @@ provideConsoleManager({
 	logSources,
 	activeLogSourceIndex: selectedLogIndex,
 	showCommandInput: false,
-	loading: ref(false),
+	loading: loadingLog,
 	onClear: () => {
 		if (!isLive.value) return
 		void clearLive()
@@ -164,28 +191,26 @@ provideConsoleManager({
 	},
 })
 
-watch(selectedLogIndex, async (newIndex) => {
-	if (newIndex === 0) return
-	const log = filteredLogs.value[newIndex]
-	if (!log) return
+watch(selectedLog, async (log, _, onCleanup) => {
+	loadingLog.value = false
+	if (!log || log.live) return
 
-	const cached = getHistoricalContent(log.filename)
-	if (cached) {
-		historicalConsole.clear()
-		historicalConsole.addLegacyLog(cached)
-		return
-	}
-
-	const output = await get_output_by_filename(instanceId.value, log.log_type, log.filename).catch(
-		handleError,
-	)
-	if (output) {
-		historicalConsole.clear()
-		historicalConsole.addLegacyLog(output)
+	historicalConsole.clear()
+	loadingLog.value = true
+	let cancelled = false
+	onCleanup(() => {
+		cancelled = true
+	})
+	try {
+		const output =
+			log.output ?? (await get_output_by_filename(consoleInstanceId, log.log_type, log.filename))
+		if (!cancelled && output) historicalConsole.addLegacyLog(output)
+	} catch (error) {
+		if (!cancelled) handleError(error)
+	} finally {
+		if (!cancelled) loadingLog.value = false
 	}
 })
-
-selectedLogIndex.value = 0
 
 if (!instancePage.playing.value) {
 	void analyseForCrash()

@@ -467,6 +467,9 @@ importers:
       '@neon/functions':
         specifier: ^0.11.0
         version: 0.11.0
+      '@neondatabase/serverless':
+        specifier: 1.2.2
+        version: 1.2.2
       ws:
         specifier: ^8.22.0
         version: 8.22.0
@@ -3047,6 +3050,10 @@ packages:
   '@neon/sdk@7.0.0':
     resolution: {integrity: sha512-hF/Om50SmpKK2PQldcwYxi6b3p7S2wlwW8fX+54jx88xHaEu7hB4dojuuuP8nwQz24qq/p/jxVm0P9DztKPoJA==}
     engines: {node: '>=20.19.0'}
+
+  '@neondatabase/serverless@1.2.2':
+    resolution: {integrity: sha512-Zkq+/V9o34IKntqe8c0JMjxQ+MLF/t695x4IXHMKchHk/rn8rqpC1oZ3qouh1UFMDr/nRlrCtSlcsaxTmeclJg==}
+    engines: {node: '>=19.0.0'}
 
   '@nodelib/fs.scandir@2.1.5':
     resolution: {integrity: sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g==}
@@ -12895,6 +12902,8 @@ snapshots:
   '@neon/functions@0.11.0': {}
 
   '@neon/sdk@7.0.0': {}
+
+  '@neondatabase/serverless@1.2.2': {}
 
   '@nodelib/fs.scandir@2.1.5':
     dependencies:

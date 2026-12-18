@@ -17,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 /** The Gradle test JVM loads the packaged agent and transforms the small fixtures below. */
 class GameplayAgentTest {
     private static final String PROPERTY = "modbridge.gameplayConfig";
+    private static final String HASHED_HOST = "sha256:1e679ba263161ec11c201bbaff216c12f2ff6931e3b3d4d542b6ae6a82c49f11";
     private final ServerNameResolver resolver = new ServerNameResolver();
     private final ServerAddress saved = new ServerAddress("Mc.Example.Net.", 25565);
     private Path config;
@@ -54,6 +55,41 @@ class GameplayAgentTest {
         assertEquals(25113, edited.createConnectionDetails(next).endpoint.getPort());
         assertFalse(resolver.resolveAddress(edited).isPresent());
         assertEquals(1, resolver.vanillaCalls);
+    }
+
+    @Test
+    void matchesHashedHostnameForPingAndJoinAndKeepsOriginalHandshake() throws IOException {
+        configure(HASHED_HOST + "\n25113\n45678\n");
+        ServerAddress direct = new ServerAddress("mc.example.net", 25113);
+        for (ServerAddress address : new ServerAddress[] {saved, direct}) {
+            InetSocketAddress local = resolve(address);
+            assertEquals("127.0.0.1", local.getAddress().getHostAddress());
+            assertEquals(45678, local.getPort());
+            InetSocketAddress handshake = address.createConnectionDetails(local).endpoint;
+            assertEquals(address.getHost(), handshake.getHostName());
+            assertEquals(address.getPort(), handshake.getPort());
+        }
+        assertEquals(0, resolver.vanillaCalls);
+        assertFalse(resolver.resolveAddress(new ServerAddress("other.example.net", 25565))
+                .isPresent());
+        assertFalse(resolver.resolveAddress(new ServerAddress("mc.example.net", 25114))
+                .isPresent());
+        assertEquals(2, resolver.vanillaCalls);
+    }
+
+    @Test
+    void malformedOrChangedHashNeverMatches() throws IOException {
+        for (String selector : new String[] {
+            "sha256:",
+            HASHED_HOST + "0",
+            HASHED_HOST.replace('e', 'E'),
+            HASHED_HOST.replace('1', '0'),
+            HASHED_HOST.replace('1', 'x')
+        }) {
+            configure(selector + "\n25113\n45678\n");
+            assertFalse(resolver.resolveAddress(saved).isPresent());
+        }
+        assertEquals(5, resolver.vanillaCalls);
     }
 
     @Test

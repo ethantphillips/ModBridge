@@ -72,6 +72,14 @@ fn show_window(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
+async fn send_service_log(
+	content: String,
+	kind: theseus::logs::service::Kind,
+) -> Result<theseus::logs::service::Report, &'static str> {
+	theseus::logs::service::send(content, kind).await
+}
+
+#[tauri::command]
 async fn gameplay_status() -> theseus::gameplay::Status {
 	theseus::gameplay::status().await
 }
@@ -414,6 +422,7 @@ fn main() {
 		.manage(PendingUpdateData::default())
 		.invoke_handler(tauri::generate_handler![
 			initialize_state,
+			send_service_log,
 			gameplay_status,
 			set_gameplay_relay,
 			set_exaroton_start,

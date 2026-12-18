@@ -42,6 +42,11 @@ struct Target {
 	endpoint: Uri,
 }
 
+struct Handshake {
+	host: String,
+	packet: Vec<u8>,
+}
+
 async fn cancelled(stop: &mut watch::Receiver<bool>) {
 	let _ = stop.wait_for(|value| *value).await;
 }
@@ -115,7 +120,7 @@ async fn bridge(
 	let Ok(Some(handshake)) = handshake else {
 		return;
 	};
-	if is_login(&handshake) {
+	if is_login(&handshake.packet) {
 		let result = tokio::select! {
 			biased;
 			_ = cancelled(&mut stop) => return,
@@ -237,7 +242,7 @@ fn login_message(reason: &str) -> Vec<u8> {
 async fn read_handshake(
 	client: &mut TcpStream,
 	target: &Target,
-) -> Option<Vec<u8>> {
+) -> Option<Handshake> {
 	let mut length = 0;
 	for shift in [0, 7, 14] {
 		let byte = client.read_u8().await.ok()?;
@@ -258,14 +263,13 @@ async fn read_handshake(
 }
 
 async fn connect(
-	handshake: Vec<u8>,
+	handshake: Handshake,
 	target: &Target,
 ) -> Option<WebSocketStream<ConnectStream>> {
 	let mut request = target.endpoint.clone().into_client_request().ok()?;
-	request.headers_mut().insert(
-		super::SERVER_HEADER,
-		HeaderValue::from_str(&target.host).ok()?,
-	);
+	let mut header = HeaderValue::from_str(&handshake.host).ok()?;
+	header.set_sensitive(true);
+	request.headers_mut().insert(super::SERVER_HEADER, header);
 	let config = WebSocketConfig::default()
 		.read_buffer_size(CHUNK_SIZE)
 		.write_buffer_size(0)
@@ -275,7 +279,10 @@ async fn connect(
 	let (mut socket, _) = connect_async_with_config(request, Some(config))
 		.await
 		.ok()?;
-	socket.send(Message::Binary(handshake.into())).await.ok()?;
+	socket
+		.send(Message::Binary(handshake.packet.into()))
+		.await
+		.ok()?;
 	Some(socket)
 }
 
@@ -303,13 +310,17 @@ fn put_varint(out: &mut Vec<u8>, mut value: u32) {
 	out.push(value as u8);
 }
 
-fn destination(target: &Target, name: &str, port: u16) -> Option<u16> {
-	let name = name.strip_suffix('.').unwrap_or(name);
-	if name.eq_ignore_ascii_case(&target.host)
-		&& (port == target.port || port == DEFAULT_PORT)
+fn destination(
+	target: &Target,
+	name: &str,
+	port: u16,
+) -> Option<(Option<String>, u16)> {
+	if (port == target.port || port == DEFAULT_PORT)
+		&& let Some(host) = super::matched_host(&target.host, name)
 	{
-		return Some(port);
+		return Some((Some(host), port));
 	}
+	let name = name.strip_suffix('.').unwrap_or(name);
 	let ip = name
 		.strip_prefix('[')
 		.and_then(|v| v.strip_suffix(']'))
@@ -318,14 +329,18 @@ fn destination(target: &Target, name: &str, port: u16) -> Option<u16> {
 		&& (name.eq_ignore_ascii_case("localhost")
 			|| ip.parse::<IpAddr>().ok() == Some(target.local.ip()))
 	{
-		return Some(target.port);
+		return Some((None, target.port));
 	}
 	None
 }
 
 /// Java 26.4 may append the originally entered address as an encoded _o
 /// query parameter when the connection resolves to a different name.
-fn handshake_port(target: &Target, address: &str, port: u16) -> Option<u16> {
+fn handshake_destination(
+	target: &Target,
+	address: &str,
+	port: u16,
+) -> Option<(String, u16)> {
 	let (name, query) = address.split_once('?').unwrap_or((address, ""));
 	let mut selected = destination(target, name, port)?;
 	let mut origins = url::form_urlencoded::parse(query.as_bytes())
@@ -337,10 +352,17 @@ fn handshake_port(target: &Target, address: &str, port: u16) -> Option<u16> {
 		let (original, port) = origin.rsplit_once(':')?;
 		selected = destination(target, original, port.parse().ok()?)?;
 	}
-	Some(selected)
+	let host = match selected.0 {
+		Some(host) => host,
+		None if !target.host.starts_with(super::HASH_PREFIX) => {
+			target.host.clone()
+		}
+		None => return None,
+	};
+	Some((host, selected.1))
 }
 
-fn rewrite_handshake(mut body: &[u8], target: &Target) -> Option<Vec<u8>> {
+fn rewrite_handshake(mut body: &[u8], target: &Target) -> Option<Handshake> {
 	if take_varint(&mut body)? != 0 {
 		return None;
 	}
@@ -358,25 +380,29 @@ fn rewrite_handshake(mut body: &[u8], target: &Target) -> Option<Vec<u8>> {
 	}
 	let (name, suffix) =
 		address.split_at(address.find('\0').unwrap_or(address.len()));
+	let (host, port) =
+		handshake_destination(target, name, u16::from_be_bytes(*port))?;
 	if !matches!(
 		suffix,
 		"" | "\0FML\0" | "\0FML2\0" | "\0FML3\0" | "\0FML4\0"
-	) || target.host.len() + suffix.len() > 255
+	) || host.len() + suffix.len() > 255
 	{
 		return None;
 	}
-	let port = handshake_port(target, name, u16::from_be_bytes(*port))?;
 	let mut packet = vec![0];
 	put_varint(&mut packet, protocol);
-	put_varint(&mut packet, (target.host.len() + suffix.len()) as u32);
-	packet.extend_from_slice(target.host.as_bytes());
+	put_varint(&mut packet, (host.len() + suffix.len()) as u32);
+	packet.extend_from_slice(host.as_bytes());
 	packet.extend_from_slice(suffix.as_bytes());
 	packet.extend_from_slice(&port.to_be_bytes());
 	packet.push(state as u8);
 	let mut framed = Vec::with_capacity(packet.len() + 2);
 	put_varint(&mut framed, packet.len() as u32);
 	framed.extend_from_slice(&packet);
-	Some(framed)
+	Some(Handshake {
+		host,
+		packet: framed,
+	})
 }
 
 #[cfg(test)]
@@ -421,7 +447,7 @@ mod tests {
 			let validated =
 				rewrite_handshake(&body(SERVER, DEFAULT_PORT, state), &target)
 					.unwrap();
-			assert_eq!(is_login(&validated), state == 2);
+			assert_eq!(is_login(&validated.packet), state == 2);
 		}
 		let message = login_message("Rejoin");
 		let mut data = message.as_slice();
@@ -461,10 +487,38 @@ mod tests {
 				let output =
 					body(&format!("{SERVER}{marker}"), expected, state);
 				assert_eq!(
-					rewrite_handshake(&input, &target),
+					rewrite_handshake(&input, &target).map(|h| h.packet),
 					Some(frame(&output))
 				);
 			}
+		}
+	}
+
+	#[test]
+	fn pinned_handshakes_require_the_real_hostname() {
+		let mut target = target();
+		target.host = super::super::TEST_ROUTE.into();
+		target.port = DEFAULT_PORT;
+		for (name, port) in [
+			("localhost", target.local.port()),
+			("127.0.0.1", target.local.port()),
+			("other.example.org", DEFAULT_PORT),
+			("play.example.org", PORT),
+			(
+				"play.example.org?_o=other.example.org%3A25565",
+				DEFAULT_PORT,
+			),
+		] {
+			assert!(rewrite_handshake(&body(name, port, 2), &target).is_none());
+		}
+		for state in [1, 2] {
+			let packet = body("PLAY.Example.org.\0FML2\0", DEFAULT_PORT, state);
+			let valid = rewrite_handshake(&packet, &target).unwrap();
+			assert_eq!(valid.host, SERVER);
+			assert_eq!(
+				valid.packet,
+				frame(&body("play.example.org\0FML2\0", DEFAULT_PORT, state))
+			);
 		}
 	}
 
@@ -495,31 +549,41 @@ mod tests {
 
 	#[tokio::test]
 	async fn transports_raw_bytes_and_closes_all_clients_on_shutdown() {
-		for stop_explicitly in [true, false] {
-			timeout(Duration::from_secs(5), round_trip(stop_explicitly))
-				.await
-				.unwrap();
+		for (stop_explicitly, pinned) in
+			[(true, false), (false, false), (true, true)]
+		{
+			timeout(
+				Duration::from_secs(5),
+				round_trip(stop_explicitly, pinned),
+			)
+			.await
+			.unwrap();
 		}
 	}
 
-	async fn round_trip(stop_explicitly: bool) {
+	async fn round_trip(stop_explicitly: bool, pinned: bool) {
 		let backend = TcpListener::bind("127.0.0.1:0").await.unwrap();
 		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 		let local = listener.local_addr().unwrap();
 		let (stop, stopped) = watch::channel(false);
 		let (updates, activity) = watch::channel(Activity::Idle);
+		let (route, port) = if pinned {
+			(super::super::TEST_ROUTE, DEFAULT_PORT)
+		} else {
+			(SERVER, PORT)
+		};
 		let server = tokio::spawn(serve(
 			listener,
 			format!("ws://{}/play", backend.local_addr().unwrap()),
-			SERVER.into(),
-			PORT,
+			route.into(),
+			port,
 			stopped,
 			updates,
 		));
 
 		let mut rejected = TcpStream::connect(local).await.unwrap();
 		rejected
-			.write_all(&frame(&body("other.example.org", PORT, 2)))
+			.write_all(&frame(&body("other.example.org", port, 2)))
 			.await
 			.unwrap();
 		assert_eq!(rejected.read(&mut [0]).await.unwrap(), 0);
@@ -531,7 +595,11 @@ mod tests {
 			local.port(),
 			"a".repeat(128)
 		);
-		let mut data = frame(&body(&address, local.port(), 1));
+		let mut data = if pinned {
+			frame(&body("PLAY.Example.org.", DEFAULT_PORT, 1))
+		} else {
+			frame(&body(&address, local.port(), 1))
+		};
 		data.extend_from_slice(&[1, 0]);
 		game.write_all(&data[..1]).await.unwrap();
 		tokio::task::yield_now().await;
@@ -550,7 +618,7 @@ mod tests {
 			})
 			.await
 			.unwrap();
-		let mut expected = frame(&body(SERVER, PORT, 1));
+		let mut expected = frame(&body(SERVER, port, 1));
 		expected.extend_from_slice(&[1, 0]);
 		let mut received = Vec::new();
 		while received.len() < expected.len() {

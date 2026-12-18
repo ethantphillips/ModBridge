@@ -150,11 +150,8 @@ jobs:
 
       - name: Build Windows app with the updater enabled
         env:
-          MODBRIDGE_GAMEPLAY_HOST: ${{ vars.MODBRIDGE_GAMEPLAY_HOST }}
+          MODBRIDGE_GAMEPLAY_HOST_SHA256: '1b4a8ba9457734cafe88701cb030e1bf013f9aa588222f24ac623204443a38aa'
         run: |
-          if [[ -z "$MODBRIDGE_GAMEPLAY_HOST" ]]; then
-            unset MODBRIDGE_GAMEPLAY_HOST
-          fi
           # Sign both update archives together after packaging.
           dasel delete -f apps/app/tauri-release.conf.json 'bundle.windows.signCommand'
           dasel delete -f apps/app/tauri-release.conf.json 'bundle.createUpdaterArtifacts'

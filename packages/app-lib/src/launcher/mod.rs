@@ -1011,13 +1011,13 @@ pub async fn launch_minecraft(
             } => Some((original_host.clone(), *original_port)),
         };
         if let Some((host, port)) = original.as_ref()
-            && let Some(local_port) = crate::gameplay::quick_play_port(host, *port).await
+            && let Some((resolved_host, resolved_port)) = crate::gameplay::quick_play_endpoint(host, *port).await
         {
             *address = ServerAddress::Resolved {
                 original_host: host.clone(),
                 original_port: *port,
-                resolved_host: "127.0.0.1".to_owned(),
-                resolved_port: local_port,
+                resolved_host,
+                resolved_port,
             };
         }
         if let Some((host, port)) = original

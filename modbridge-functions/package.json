@@ -19,6 +19,7 @@
 	},
 	"dependencies": {
 		"@neon/functions": "^0.11.0",
+		"@neondatabase/serverless": "1.2.2",
 		"ws": "^8.22.0"
 	}
 }

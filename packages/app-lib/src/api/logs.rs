@@ -1,3 +1,5 @@
+pub mod service;
+
 use std::fmt::Write as _;
 use std::io::{BufRead, SeekFrom};
 use std::time::SystemTime;

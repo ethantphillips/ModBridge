@@ -72,6 +72,7 @@
 			@command="handleCommand"
 			@ready="handleTerminalReady"
 		/>
+		<slot name="footer" />
 	</div>
 	<ShareModal ref="shareModal" header="Share Logs" link :social-buttons="false" />
 	<NewModal ref="deleteModal" header="Delete log file" :fade="'danger'" max-width="500px">
