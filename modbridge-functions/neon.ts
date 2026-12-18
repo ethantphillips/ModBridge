@@ -6,6 +6,10 @@ export default defineConfig({
 			name: 'ModBridge Relay',
 			source: './src/relay/index.ts',
 		},
+		gameplay: {
+			name: 'ModBridge Gameplay',
+			source: './src/gameplay/index.ts',
+		},
 		updates: {
 			name: 'ModBridge Updates',
 			source: './src/updates/index.ts',

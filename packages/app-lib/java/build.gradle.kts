@@ -52,6 +52,10 @@ tasks.shadowJar {
 
 tasks.named<Test>("test") {
     useJUnitPlatform()
+    val agent = tasks.shadowJar.flatMap { it.archiveFile }
+    inputs.file(agent)
+    jvmArgs("-javaagent:${agent.get().asFile.absolutePath}")
+    systemProperty("modbridge.gameplayConfig", "")
 }
 
 tasks.withType<AbstractArchiveTask>().configureEach {

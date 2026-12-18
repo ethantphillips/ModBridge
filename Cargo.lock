@@ -12321,7 +12321,7 @@ dependencies = [
 
 [[package]]
 name = "theseus"
-version = "1.0.5"
+version = "1.1.0-1"
 dependencies = [
  "ariadne",
  "async-minecraft-ping",
@@ -12406,6 +12406,7 @@ dependencies = [
  "whoami",
  "windows",
  "windows-core 0.61.2",
+ "windows-sys 0.61.2",
  "winreg 0.55.0",
  "zbus",
  "zip 6.0.0",
@@ -12413,7 +12414,7 @@ dependencies = [
 
 [[package]]
 name = "theseus_gui"
-version = "1.0.5"
+version = "1.1.0-1"
 dependencies = [
  "async_zip",
  "chrono",

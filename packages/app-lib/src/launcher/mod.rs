@@ -1010,6 +1010,16 @@ pub async fn launch_minecraft(
                 ..
             } => Some((original_host.clone(), *original_port)),
         };
+        if let Some((host, port)) = original.as_ref()
+            && let Some(local_port) = crate::gameplay::quick_play_port(host, *port).await
+        {
+            *address = ServerAddress::Resolved {
+                original_host: host.clone(),
+                original_port: *port,
+                resolved_host: "127.0.0.1".to_owned(),
+                resolved_port: local_port,
+            };
+        }
         if let Some((host, port)) = original
             && let Err(e) = (JoinLogEntry {
                 instance_id: instance.id.clone(),
@@ -1030,6 +1040,11 @@ pub async fn launch_minecraft(
         get_resource_file!(env "JAVA_JARS_DIR" / "theseus.jar")?;
 
     let rpc_server = RpcServerBuilder::new().launch().await?;
+
+    command.arg(format!(
+        "-Dmodbridge.gameplayConfig={}",
+        crate::gameplay::route_path(&state.directories.settings_dir).display()
+    ));
 
     command.args(
         args::get_jvm_arguments(

@@ -7,6 +7,7 @@ import {
 	MicrochipIcon,
 	PaintbrushIcon,
 	RefreshCwIcon,
+	ServerStackIcon,
 	Settings2Icon,
 	ShieldIcon,
 	ToggleRightIcon,
@@ -31,6 +32,7 @@ import AppearanceSettings from '@/components/ui/settings/display/AppearanceSetti
 import BehaviorSettings from '@/components/ui/settings/display/BehaviorSettings.vue'
 import FeatureFlagSettings from '@/components/ui/settings/display/FeatureFlagSettings.vue'
 import FeaturesSettings from '@/components/ui/settings/display/FeaturesSettings.vue'
+import GameplayRelaySettings from '@/components/ui/settings/display/GameplayRelaySettings.vue'
 import LanguageSettings from '@/components/ui/settings/display/LanguageSettings.vue'
 import PrivacySettings from '@/components/ui/settings/display/PrivacySettings.vue'
 import InstancesSyncedSettings from '@/components/ui/settings/instances/instances-synced-settings/index.vue'
@@ -122,6 +124,16 @@ const tabs = [
 		category: tabCategories.application,
 		icon: ShieldIcon,
 		content: PrivacySettings,
+	},
+	{
+		name: defineMessage({
+			id: 'app.settings.tabs.gameplay-relay',
+			defaultMessage: 'Gameplay relay',
+		}),
+		category: tabCategories.application,
+		icon: ServerStackIcon,
+		content: GameplayRelaySettings,
+		badge: commonMessages.beta,
 	},
 	{
 		name: defineMessage({

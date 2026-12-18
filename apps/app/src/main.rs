@@ -37,6 +37,7 @@ async fn initialize_state(
 	State::init(app.config().identifier.clone()).await?;
 
 	let state = State::get().await?;
+	theseus::gameplay::restore(&state.directories.settings_dir).await;
 	app.asset_protocol_scope()
 		.allow_directory(state.directories.caches_dir(), true)?;
 	app.asset_protocol_scope()
@@ -68,6 +69,29 @@ fn show_window(app: tauri::AppHandle) {
 	} else {
 		let _ = win.set_focus();
 	}
+}
+
+#[tauri::command]
+async fn gameplay_status() -> theseus::gameplay::Status {
+	theseus::gameplay::status().await
+}
+
+#[tauri::command]
+async fn set_gameplay_relay(
+	enabled: bool,
+	key: Option<String>,
+) -> Result<theseus::gameplay::Status, String> {
+	let state = State::get().await.map_err(|_| "ModBridge is starting.")?;
+	Ok(theseus::gameplay::set(&state.directories.settings_dir, enabled, key).await)
+}
+
+#[tauri::command]
+async fn set_exaroton_start(
+	server_id: Option<String>,
+	token: Option<String>,
+) -> Result<theseus::gameplay::Status, String> {
+	let state = State::get().await.map_err(|_| "ModBridge is starting.")?;
+	Ok(theseus::gameplay::set_exaroton_start(&state.directories.settings_dir, server_id, token).await)
 }
 
 #[tauri::command]
@@ -391,6 +415,9 @@ fn main() {
 		.manage(PendingUpdateData::default())
 		.invoke_handler(tauri::generate_handler![
 			initialize_state,
+			gameplay_status,
+			set_gameplay_relay,
+			set_exaroton_start,
 			is_dev,
 			is_portable,
 			are_updates_enabled,
