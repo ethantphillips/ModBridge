@@ -30,17 +30,17 @@ const { formatMessage } = useVIntl()
 const messages = defineMessages({
 	title: {
 		id: 'app.settings.gameplay-relay.title',
-		defaultMessage: 'Neon gameplay relay',
+		defaultMessage: 'ModBridge relay',
 	},
 	description: {
 		id: 'app.settings.gameplay-relay.description',
 		defaultMessage:
-			'This private test routes Minecraft traffic for your personal server through Neon. Usage charges may apply.',
+			'This private test routes Minecraft traffic for your personal server through the ModBridge relay. Usage charges may apply.',
 	},
 	compatibility: {
 		id: 'app.settings.gameplay-relay.compatibility',
 		defaultMessage:
-			'In Minecraft Java Edition 26.4, enter the server hostname without a port. Keep ModBridge open. Changes apply on the next ping or join. Turning the relay off ends active relay sessions.',
+			'In Minecraft Java Edition 26.4, enter the server hostname without a port. Keep ModBridge open. Changes apply on the next ping or join. Turning off the ModBridge relay ends active sessions.',
 	},
 	server: {
 		id: 'app.settings.gameplay-relay.server',
@@ -77,11 +77,11 @@ const messages = defineMessages({
 	},
 	loadFailed: {
 		id: 'app.settings.gameplay-relay.load-failed',
-		defaultMessage: 'Could not read the relay settings.',
+		defaultMessage: 'Could not read the ModBridge relay settings.',
 	},
 	saveFailed: {
 		id: 'app.settings.gameplay-relay.save-failed',
-		defaultMessage: 'Could not change the relay settings. Please try again.',
+		defaultMessage: 'Could not change the ModBridge relay settings. Please try again.',
 	},
 })
 
@@ -92,7 +92,7 @@ const activityMessages = defineMessages({
 	},
 	connecting: {
 		id: 'app.settings.gameplay-relay.activity.connecting',
-		defaultMessage: 'Contacting Neon',
+		defaultMessage: 'Contacting the ModBridge relay',
 	},
 	starting: {
 		id: 'app.settings.gameplay-relay.activity.starting',
@@ -104,7 +104,7 @@ const activityMessages = defineMessages({
 	},
 	waiting: {
 		id: 'app.settings.gameplay-relay.activity.waiting',
-		defaultMessage: 'Relay open, waiting for the game server',
+		defaultMessage: 'ModBridge relay connected, waiting for the game server',
 	},
 	responded: {
 		id: 'app.settings.gameplay-relay.activity.responded',
@@ -112,11 +112,11 @@ const activityMessages = defineMessages({
 	},
 	unreachable: {
 		id: 'app.settings.gameplay-relay.activity.unreachable',
-		defaultMessage: 'Could not connect to Neon',
+		defaultMessage: 'Could not connect to the ModBridge relay',
 	},
 	noReply: {
 		id: 'app.settings.gameplay-relay.activity.no-reply',
-		defaultMessage: 'Relay opened, but the game server did not reply',
+		defaultMessage: 'The ModBridge relay connected, but the game server did not reply',
 	},
 })
 
@@ -133,7 +133,7 @@ const exarotonMessages = defineMessages({
 	fallback: {
 		id: 'app.settings.gameplay-relay.exaroton.fallback',
 		defaultMessage:
-			'If that fails, enable the optional fallback on this device. ModBridge sends one start request only when you join the selected server through the relay. Server list pings never start it.',
+			'If that fails, enable the optional fallback on this device. The launcher sends one start request only when you join the selected server through the ModBridge relay. Server list pings never start it.',
 	},
 	charges: {
 		id: 'app.settings.gameplay-relay.exaroton.charges',

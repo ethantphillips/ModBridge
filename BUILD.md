@@ -19,6 +19,12 @@ To compile the standalone production installer on your machine:
 pnpm app:build
 ```
 
+### ModBridge relay
+
+For a server-specific build, set `MODBRIDGE_GAMEPLAY_HOST` to the hostname configured on the gameplay service, without a port. Use an environment variable for local builds or a GitHub Actions repository variable for Windows builds. The hostname is visible in both the installer and portable app. Leave it unset for builds that should not include a personal server.
+
+The relay starts on by default when a server is configured. A saved setting takes precedence, including an explicit choice to turn it off. Opening ModBridge starts only the local listener. It does not request a server start.
+
 ### Build Artifact Locations
 When compilation finishes, Tauri outputs binaries to:
 - **Windows (NSIS Installer):** `apps/app/src-tauri/target/release/bundle/nsis/ModBridge_<version>_x64-setup.exe`

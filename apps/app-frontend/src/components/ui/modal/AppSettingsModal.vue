@@ -128,7 +128,7 @@ const tabs = [
 	{
 		name: defineMessage({
 			id: 'app.settings.tabs.gameplay-relay',
-			defaultMessage: 'Gameplay relay',
+			defaultMessage: 'ModBridge relay',
 		}),
 		category: tabCategories.application,
 		icon: ServerStackIcon,

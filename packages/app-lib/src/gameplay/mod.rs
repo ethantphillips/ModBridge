@@ -15,6 +15,7 @@ use tokio::sync::{Mutex, watch};
 const ENDPOINT: &str =
 	"br-mute-sun-avpguohr-gameplay.compute.c-11.us-east-1.aws.neon.tech";
 const SERVER_HEADER: &str = "x-modbridge-server";
+const DEFAULT_HOST: Option<&str> = option_env!("MODBRIDGE_GAMEPLAY_HOST");
 const SERVER_ERROR: &str = "The relay is unavailable for this server.";
 const STORE_ERROR: &str = "Could not save relay settings. Check the permissions on the ModBridge data folder.";
 const CONFIG_ERROR: &str =
@@ -33,6 +34,13 @@ struct Target {
 }
 
 impl Target {
+	fn minecraft(host: &str) -> Self {
+		Self {
+			host: host.to_owned(),
+			port: 25565,
+		}
+	}
+
 	fn validate(&self) -> Outcome<()> {
 		if self.port == 0
 			|| self.host.len() > 253
@@ -178,11 +186,7 @@ fn credential(input: &[u8], _: bool) -> Outcome<Vec<u8>> {
 /// The private build knows the Minecraft hostname. Neon independently
 /// checks it before returning the configured port or opening a connection.
 async fn fetch_target(host: &str) -> Outcome<Target> {
-	Target {
-		host: host.to_owned(),
-		port: 25565,
-	}
-	.validate()?;
+	Target::minecraft(host).validate()?;
 	let response = reqwest::Client::builder()
 		.redirect(reqwest::redirect::Policy::none())
 		.timeout(Duration::from_secs(10))
@@ -295,14 +299,29 @@ impl Runtime {
 		Ok(())
 	}
 
-	async fn restore(&mut self, dir: &Path) -> Outcome<()> {
+	async fn restore(
+		&mut self,
+		dir: &Path,
+		default_host: Option<&str>,
+	) -> Outcome<()> {
 		if self.active.is_some() {
 			return Ok(());
 		}
 		clear_route(dir)?;
 		let data = match std::fs::read(dir.join(SAVED)) {
 			Ok(data) => data,
-			Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+			Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+				let Some(host) = default_host else {
+					return Ok(());
+				};
+				// Bind locally without waiting on the network during launcher startup.
+				// The server resolves its current Minecraft port on each connection.
+				let settings = Settings {
+					enabled: true,
+					target: Target::minecraft(host),
+				};
+				return self.activate(dir, settings, true).await;
+			}
 			Err(_) => return Err(STORE_ERROR),
 		};
 		let settings: Settings =
@@ -334,7 +353,7 @@ impl Runtime {
 			self.saved = disabled;
 			return Ok(());
 		}
-		let host = option_env!("MODBRIDGE_GAMEPLAY_HOST")
+		let host = DEFAULT_HOST
 			.or_else(|| {
 				self.saved
 					.as_ref()
@@ -359,7 +378,7 @@ impl Runtime {
 
 pub async fn restore(dir: &Path) {
 	let mut relay = RELAY.lock().await;
-	relay.error = relay.restore(dir).await.err();
+	relay.error = relay.restore(dir, DEFAULT_HOST).await.err();
 	if relay.saved.is_some() && dir.join(START).exists() {
 		match std::fs::read(dir.join(START))
 			.ok()
@@ -444,17 +463,28 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn toggle_and_restart_without_credentials() {
+	async fn unconfigured_build_stays_direct() {
 		let dir = tempfile::tempdir().unwrap();
 		let path = dir.path();
 		let mut first = Runtime::default();
-		first.restore(path).await.unwrap();
+		first.restore(path, None).await.unwrap();
 		assert!(!first.status().enabled);
 		assert!(!route_path(path).exists());
-		first.activate(path, settings(), true).await.unwrap();
+		assert!(!path.join(SAVED).exists());
+	}
+
+	#[tokio::test]
+	async fn default_on_and_explicit_opt_out_survive_restarts() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path();
+		let mut first = Runtime::default();
+		let host = Some("mc.example.org");
+		first.restore(path, host).await.unwrap();
 		let status = first.status();
 		let port = status.local_port.unwrap();
 		assert!(status.enabled && status.configured);
+		assert!(!status.exaroton_enabled);
+		assert_eq!(status.activity, Activity::Idle);
 		let data = std::fs::read(path.join(SAVED)).unwrap();
 		let saved: serde_json::Value = serde_json::from_slice(&data).unwrap();
 		assert_eq!(saved.as_object().unwrap().len(), 2);
@@ -470,7 +500,7 @@ mod tests {
 		first.stop().await;
 
 		let mut restarted = Runtime::default();
-		restarted.restore(path).await.unwrap();
+		restarted.restore(path, host).await.unwrap();
 		assert!(restarted.status().enabled);
 		let port = restarted.status().local_port.unwrap();
 		let client = tokio::net::TcpStream::connect(("127.0.0.1", port))
@@ -485,8 +515,9 @@ mod tests {
 		);
 		assert!(!route_path(path).exists());
 		let mut disabled = Runtime::default();
-		disabled.restore(path).await.unwrap();
+		disabled.restore(path, host).await.unwrap();
 		assert!(!disabled.status().enabled);
+		assert!(!route_path(path).exists());
 		assert_eq!(disabled.saved.unwrap().target.host, "mc.example.org");
 	}
 
@@ -498,8 +529,12 @@ mod tests {
 		old["credential"] = serde_json::json!([1, 2, 3]);
 		std::fs::write(path.join(SAVED), old.to_string()).unwrap();
 		let mut runtime = Runtime::default();
-		runtime.restore(path).await.unwrap();
+		runtime
+			.restore(path, Some("other.example.org"))
+			.await
+			.unwrap();
 		assert!(runtime.status().enabled);
+		assert_eq!(runtime.status().host.as_deref(), Some("mc.example.org"));
 		let data = std::fs::read_to_string(path.join(SAVED)).unwrap();
 		assert!(!data.contains("credential"));
 		runtime.stop().await;
