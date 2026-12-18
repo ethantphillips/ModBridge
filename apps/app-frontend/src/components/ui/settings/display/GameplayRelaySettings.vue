@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CheckIcon, CopyIcon, KeyIcon, SpinnerIcon } from '@modrinth/assets'
+import { CheckIcon, CopyIcon, SpinnerIcon } from '@modrinth/assets'
 import {
 	Admonition,
 	Button,
@@ -54,28 +54,6 @@ const messages = defineMessages({
 		id: 'app.settings.gameplay-relay.activity.unavailable',
 		defaultMessage: 'Activity unavailable',
 	},
-	key: {
-		id: 'app.settings.gameplay-relay.key',
-		defaultMessage: 'Private relay key',
-	},
-	firstUse: {
-		id: 'app.settings.gameplay-relay.first-use',
-		defaultMessage:
-			'Paste the key from your private text file, then turn on the relay. ModBridge saves the key for your Windows account.',
-	},
-	saved: {
-		id: 'app.settings.gameplay-relay.saved',
-		defaultMessage:
-			'Leave this blank to use your saved key, or enter a replacement before turning on the relay.',
-	},
-	replace: {
-		id: 'app.settings.gameplay-relay.replace',
-		defaultMessage: 'Your key is saved. Enter a new key here to replace it.',
-	},
-	updateKey: {
-		id: 'app.settings.gameplay-relay.update-key',
-		defaultMessage: 'Update key',
-	},
 	directConnection: {
 		id: 'app.settings.gameplay-relay.direct-connection',
 		defaultMessage: 'Direct Connection',
@@ -103,7 +81,7 @@ const messages = defineMessages({
 	},
 	saveFailed: {
 		id: 'app.settings.gameplay-relay.save-failed',
-		defaultMessage: 'Could not change the relay settings. Check your private key and try again.',
+		defaultMessage: 'Could not change the relay settings. Please try again.',
 	},
 })
 
@@ -150,7 +128,7 @@ const exarotonMessages = defineMessages({
 	native: {
 		id: 'app.settings.gameplay-relay.exaroton.native',
 		defaultMessage:
-			'First try “Start when any player joins” in Exaroton. This built-in option needs no API token or relay key.',
+			'First try “Start when any player joins” in Exaroton. This built-in option needs no API token.',
 	},
 	fallback: {
 		id: 'app.settings.gameplay-relay.exaroton.fallback',
@@ -165,7 +143,7 @@ const exarotonMessages = defineMessages({
 	credentials: {
 		id: 'app.settings.gameplay-relay.exaroton.credentials',
 		defaultMessage:
-			'Paste your token only in the API token field below. ModBridge uses it on this device only to contact api.exaroton.com. You don’t need a token to receive a relay key.',
+			'Paste your token only in the API token field below. ModBridge uses it on this device only to contact api.exaroton.com.',
 	},
 	serverId: {
 		id: 'app.settings.gameplay-relay.exaroton.server-id',
@@ -196,15 +174,14 @@ const exarotonMessages = defineMessages({
 const status = ref<GameplayStatus | null>(null)
 const busy = ref(false)
 const problem = ref('')
-const keyInput = ref<HTMLInputElement | null>(null)
-const hasKey = ref(false)
-const keyUpdated = ref(false)
 const exarotonOpen = ref(false)
 const serverIdInput = ref<HTMLInputElement | null>(null)
 const tokenInput = ref<HTMLInputElement | null>(null)
 const hasCredentials = ref(false)
 const exarotonChange = ref(false)
-const showExarotonError = computed(() => exarotonOpen.value && exarotonChange.value && status.value?.configured)
+const showExarotonError = computed(
+	() => exarotonOpen.value && exarotonChange.value && status.value?.configured,
+)
 const copyResult = ref<'copied' | 'failed' | null>(null)
 const activityUnavailable = ref(false)
 let poll: Promise<void> | null = null
@@ -224,16 +201,6 @@ const activity = computed(() =>
 const localAddress = computed(() =>
 	status.value?.enabled && status.value.localPort ? `127.0.0.1:${status.value.localPort}` : null,
 )
-
-function checkKey() {
-	hasKey.value = !!keyInput.value?.value.trim()
-	keyUpdated.value = false
-}
-
-function clearKey() {
-	if (keyInput.value) keyInput.value.value = ''
-	checkKey()
-}
 
 function checkCredentials() {
 	hasCredentials.value = !!serverIdInput.value?.value.trim() && !!tokenInput.value?.value.trim()
@@ -287,7 +254,9 @@ async function updateSettings(save: () => Promise<GameplayStatus>) {
 		status.value = await save()
 		activityUnavailable.value = false
 	} catch {
-		problem.value = formatMessage(exarotonChange.value ? exarotonMessages.saveFailed : messages.saveFailed)
+		problem.value = formatMessage(
+			exarotonChange.value ? exarotonMessages.saveFailed : messages.saveFailed,
+		)
 	} finally {
 		busy.value = false
 	}
@@ -295,16 +264,9 @@ async function updateSettings(save: () => Promise<GameplayStatus>) {
 
 async function setRelay(enabled: boolean) {
 	if (busy.value || !status.value) return
-	const key = enabled ? keyInput.value?.value.trim() || null : null
-	if (enabled && !status.value.configured && !key) return
-	const replacing = status.value.enabled && enabled
-	if (replacing && !key) return
-
 	exarotonChange.value = false
 	copyResult.value = null
-	clearKey()
-	await updateSettings(() => invoke<GameplayStatus>('set_gameplay_relay', { enabled, key }))
-	keyUpdated.value = replacing && status.value.configured && !status.value.error && !problem.value
+	await updateSettings(() => invoke<GameplayStatus>('set_gameplay_relay', { enabled }))
 }
 
 async function setExarotonStart(enable: boolean) {
@@ -336,7 +298,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
 	clearInterval(timer)
 	document.removeEventListener('visibilitychange', refreshActivity)
-	clearKey()
 	clearCredentials()
 })
 </script>
@@ -353,7 +314,7 @@ onBeforeUnmount(() => {
 					<Toggle
 						id="gameplay-relay"
 						:model-value="status?.enabled ?? false"
-						:disabled="busy || !status || (!status.enabled && !status.configured && !hasKey)"
+						:disabled="busy || !status"
 						aria-labelledby="gameplay-relay-title"
 						aria-describedby="gameplay-relay-description"
 						@update:model-value="setRelay"
@@ -386,41 +347,6 @@ onBeforeUnmount(() => {
 					<dd class="m-0" aria-live="polite">{{ formatMessage(activity) }}</dd>
 				</div>
 			</dl>
-
-			<div>
-				<label for="gameplay-relay-key" class="text-lg font-semibold text-contrast">
-					{{ formatMessage(messages.key) }}
-				</label>
-				<p id="gameplay-relay-key-help" class="m-0 mt-1">
-					{{ formatMessage(!status.configured ? messages.firstUse : status.enabled ? messages.replace : messages.saved) }}
-				</p>
-				<div class="mt-3 flex flex-wrap items-center gap-2">
-					<InputFrame class="flex-1" :disabled="busy">
-						<KeyIcon class="size-5 shrink-0 text-secondary" aria-hidden="true" />
-						<input
-							id="gameplay-relay-key"
-							ref="keyInput"
-							type="password"
-							autocomplete="off"
-							autocorrect="off"
-							autocapitalize="none"
-							:spellcheck="false"
-							:disabled="busy"
-							aria-describedby="gameplay-relay-key-help"
-							class="w-full min-w-0 !border-0 !bg-transparent !p-0 text-primary !shadow-none focus:outline-none"
-							@input="checkKey"
-						/>
-					</InputFrame>
-					<Button
-						v-if="status.enabled"
-						:disabled="busy || !hasKey"
-						@click="setRelay(true)"
-					>
-						<CheckIcon v-if="keyUpdated" />
-						{{ formatMessage(keyUpdated ? commonMessages.savedLabel : messages.updateKey) }}
-					</Button>
-				</div>
-			</div>
 
 			<div v-if="localAddress" class="border-0 border-t border-solid border-divider pt-5">
 				<h3 class="m-0 text-lg font-semibold text-contrast">

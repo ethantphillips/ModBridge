@@ -14,7 +14,8 @@ use tokio::sync::{Mutex, watch};
 
 const ENDPOINT: &str =
 	"br-mute-sun-avpguohr-gameplay.compute.c-11.us-east-1.aws.neon.tech";
-const KEY_ERROR: &str = "Enter the private gameplay key for this server.";
+const SERVER_HEADER: &str = "x-modbridge-server";
+const SERVER_ERROR: &str = "The relay is unavailable for this server.";
 const STORE_ERROR: &str = "Could not save relay settings. Check the permissions on the ModBridge data folder.";
 const CONFIG_ERROR: &str =
 	"The gameplay service did not return a valid server address.";
@@ -60,7 +61,6 @@ impl Target {
 struct Settings {
 	enabled: bool,
 	target: Target,
-	credential: Vec<u8>,
 }
 
 #[derive(Serialize)]
@@ -130,7 +130,7 @@ fn credential(input: &[u8], encrypt: bool) -> Outcome<Vec<u8>> {
 	};
 
 	let blob = CRYPT_INTEGER_BLOB {
-		cbData: input.len().try_into().map_err(|_| KEY_ERROR)?,
+		cbData: input.len().try_into().map_err(|_| STORE_ERROR)?,
 		pbData: input.as_ptr().cast_mut(),
 	};
 	let mut output = CRYPT_INTEGER_BLOB::default();
@@ -159,7 +159,7 @@ fn credential(input: &[u8], encrypt: bool) -> Outcome<Vec<u8>> {
 			)
 		};
 		if ok == 0 || output.pbData.is_null() {
-			return Err(KEY_ERROR);
+			return Err(STORE_ERROR);
 		}
 		let result =
 			std::slice::from_raw_parts(output.pbData, output.cbData as usize)
@@ -175,47 +175,38 @@ fn credential(input: &[u8], _: bool) -> Outcome<Vec<u8>> {
 	Ok(input.to_vec())
 }
 
-fn checked_key(key: &str) -> Outcome<&str> {
-	let key = key.trim();
-	if !(32..=128).contains(&key.len())
-		|| !key
-			.bytes()
-			.all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-	{
-		return Err(KEY_ERROR);
+/// The private build knows the Minecraft hostname. Neon independently
+/// checks it before returning the configured port or opening a connection.
+async fn fetch_target(host: &str) -> Outcome<Target> {
+	Target {
+		host: host.to_owned(),
+		port: 25565,
 	}
-	Ok(key)
-}
-
-async fn fetch_target(key: &str) -> Outcome<Target> {
+	.validate()?;
 	let response = reqwest::Client::builder()
 		.redirect(reqwest::redirect::Policy::none())
 		.timeout(Duration::from_secs(10))
 		.build()
 		.map_err(|_| UNAVAILABLE)?
 		.get(format!("https://{ENDPOINT}/config"))
-		.bearer_auth(checked_key(key)?)
+		.header(SERVER_HEADER, host)
 		.send()
 		.await
 		.map_err(|_| UNAVAILABLE)?;
 	match response.status().as_u16() {
 		200 => {}
-		401 | 403 => return Err(KEY_ERROR),
+		403 => return Err(SERVER_ERROR),
 		_ => return Err(UNAVAILABLE),
 	}
 	let target: Target = response.json().await.map_err(|_| CONFIG_ERROR)?;
 	target.validate()?;
+	if !target.host.eq_ignore_ascii_case(host) {
+		return Err(CONFIG_ERROR);
+	}
 	Ok(target)
 }
 
 impl Settings {
-	fn key(&self) -> Outcome<String> {
-		let key = String::from_utf8(credential(&self.credential, false)?)
-			.map_err(|_| KEY_ERROR)?;
-		checked_key(&key)?;
-		Ok(key)
-	}
-
 	fn save(&self, dir: &Path) -> Outcome<()> {
 		let bytes = serde_json::to_vec(self).map_err(|_| STORE_ERROR)?;
 		write_atomic(dir, &dir.join(SAVED), &bytes)
@@ -262,7 +253,6 @@ impl Runtime {
 		settings: Settings,
 		persist: bool,
 	) -> Outcome<()> {
-		let key = settings.key()?;
 		settings.target.validate()?;
 		let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
 			.await
@@ -289,7 +279,6 @@ impl Runtime {
 		let task = tokio::spawn(transport::serve(
 			listener,
 			format!("wss://{ENDPOINT}/play"),
-			key,
 			target.host.clone(),
 			target.port,
 			rx,
@@ -317,9 +306,14 @@ impl Runtime {
 			Err(_) => return Err(STORE_ERROR),
 		};
 		let settings: Settings =
-			serde_json::from_slice(&data).map_err(|_| KEY_ERROR)?;
+			serde_json::from_slice(&data).map_err(|_| STORE_ERROR)?;
 		settings.target.validate()?;
-		settings.key()?;
+		// Strip the obsolete encrypted relay key when upgrading a test profile.
+		if serde_json::from_slice::<serde_json::Value>(&data)
+			.is_ok_and(|v| v.get("credential").is_some())
+		{
+			settings.save(dir)?;
+		}
 		if settings.enabled {
 			self.activate(dir, settings, false).await
 		} else {
@@ -328,12 +322,7 @@ impl Runtime {
 		}
 	}
 
-	async fn apply(
-		&mut self,
-		dir: &Path,
-		enabled: bool,
-		key: Option<String>,
-	) -> Outcome<()> {
+	async fn apply(&mut self, dir: &Path, enabled: bool) -> Outcome<()> {
 		if !enabled {
 			let mut disabled = self.saved.clone();
 			if let Some(s) = disabled.as_mut() {
@@ -345,11 +334,14 @@ impl Runtime {
 			self.saved = disabled;
 			return Ok(());
 		}
-		let key = match key {
-			Some(value) => checked_key(&value)?.to_owned(),
-			None => self.saved.as_ref().ok_or(KEY_ERROR)?.key()?,
-		};
-		let target = fetch_target(&key).await?;
+		let host = option_env!("MODBRIDGE_GAMEPLAY_HOST")
+			.or_else(|| {
+				self.saved
+					.as_ref()
+					.map(|settings| settings.target.host.as_str())
+			})
+			.ok_or(SERVER_ERROR)?;
+		let target = fetch_target(host).await?;
 		if self.start.is_some()
 			&& self
 				.saved
@@ -360,11 +352,7 @@ impl Runtime {
 				"Remove the saved Exaroton credentials before changing relay servers.",
 			);
 		}
-		let settings = Settings {
-			enabled,
-			target,
-			credential: credential(key.as_bytes(), true)?,
-		};
+		let settings = Settings { enabled, target };
 		self.activate(dir, settings, true).await
 	}
 }
@@ -427,9 +415,9 @@ pub async fn status() -> Status {
 	RELAY.lock().await.status()
 }
 
-pub async fn set(dir: &Path, enabled: bool, key: Option<String>) -> Status {
+pub async fn set(dir: &Path, enabled: bool) -> Status {
 	let mut relay = RELAY.lock().await;
-	relay.error = relay.apply(dir, enabled, key).await.err();
+	relay.error = relay.apply(dir, enabled).await.err();
 	relay.status()
 }
 
@@ -445,12 +433,9 @@ pub(crate) async fn quick_play_port(host: &str, port: u16) -> Option<u16> {
 mod tests {
 	use super::*;
 
-	const SAMPLE: &str = "test0123456789abcdef0123456789abcdef";
-
 	fn settings() -> Settings {
 		Settings {
 			enabled: true,
-			credential: credential(SAMPLE.as_bytes(), true).unwrap(),
 			target: Target {
 				host: "mc.example.org".into(),
 				port: 25565,
@@ -459,24 +444,28 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn toggle_restart_and_key_isolation() {
+	async fn toggle_and_restart_without_credentials() {
 		let dir = tempfile::tempdir().unwrap();
 		let path = dir.path();
 		let mut first = Runtime::default();
 		first.restore(path).await.unwrap();
 		assert!(!first.status().enabled);
 		assert!(!route_path(path).exists());
-		assert!(first.apply(path, true, None).await.is_err());
 		first.activate(path, settings(), true).await.unwrap();
 		let status = first.status();
 		let port = status.local_port.unwrap();
 		assert!(status.enabled && status.configured);
-		assert!(!serde_json::to_string(&status).unwrap().contains(SAMPLE));
+		let data = std::fs::read(path.join(SAVED)).unwrap();
+		let saved: serde_json::Value = serde_json::from_slice(&data).unwrap();
+		assert_eq!(saved.as_object().unwrap().len(), 2);
+		assert!(saved.get("credential").is_none());
 		assert_eq!(
 			std::fs::read_to_string(route_path(path)).unwrap(),
 			format!("mc.example.org\n25565\n{port}\n")
 		);
-		assert!(first.apply(path, true, Some("wrong".into())).await.is_err());
+		let mut invalid = settings();
+		invalid.target.host = "invalid".into();
+		assert!(first.activate(path, invalid, true).await.is_err());
 		assert_eq!(first.status().local_port, Some(port));
 		first.stop().await;
 
@@ -488,7 +477,7 @@ mod tests {
 			.await
 			.unwrap();
 		drop(client);
-		restarted.apply(path, false, None).await.unwrap();
+		restarted.apply(path, false).await.unwrap();
 		assert!(
 			tokio::net::TcpStream::connect(("127.0.0.1", port))
 				.await
@@ -498,11 +487,26 @@ mod tests {
 		let mut disabled = Runtime::default();
 		disabled.restore(path).await.unwrap();
 		assert!(!disabled.status().enabled);
-		assert_eq!(disabled.saved.unwrap().key().unwrap(), SAMPLE);
+		assert_eq!(disabled.saved.unwrap().target.host, "mc.example.org");
+	}
+
+	#[tokio::test]
+	async fn upgrades_legacy_settings_without_reading_a_relay_key() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path();
+		let mut old = serde_json::to_value(settings()).unwrap();
+		old["credential"] = serde_json::json!([1, 2, 3]);
+		std::fs::write(path.join(SAVED), old.to_string()).unwrap();
+		let mut runtime = Runtime::default();
+		runtime.restore(path).await.unwrap();
+		assert!(runtime.status().enabled);
+		let data = std::fs::read_to_string(path.join(SAVED)).unwrap();
+		assert!(!data.contains("credential"));
+		runtime.stop().await;
 	}
 
 	#[test]
-	fn only_the_server_in_the_grant_matches() {
+	fn only_the_selected_server_matches() {
 		let mut target = settings().target;
 		target.validate().unwrap();
 		assert!(target.matches("MC.EXAMPLE.ORG.", 25565));

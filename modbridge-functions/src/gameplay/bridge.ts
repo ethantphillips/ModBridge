@@ -15,8 +15,13 @@ const RESUME_AT = 128 * 1024
 
 type Destination = Awaited<ReturnType<typeof resolveGameplayServer>>
 
-/** One authenticated WebSocket session carries exactly one Minecraft TCP stream. */
-export function bridgeGameplay(client: WebSocket, target: ServerTarget, signal: AbortSignal) {
+/** One WebSocket session carries exactly one Minecraft TCP stream. */
+export function bridgeGameplay(
+	client: WebSocket,
+	target: ServerTarget,
+	signal: AbortSignal,
+	release: () => void,
+) {
 	client.binaryType = 'arraybuffer'
 	let handshake: Handshake | undefined = new Handshake(target)
 	let upstream: Socket | undefined
@@ -34,6 +39,7 @@ export function bridgeGameplay(client: WebSocket, target: ServerTarget, signal: 
 	function finish(code: number, reason: string) {
 		if (ended) return
 		ended = true
+		release()
 		lifetime.abort()
 		clearTimeout(setupTimer)
 		clearTimeout(addressTimer)

@@ -79,10 +79,9 @@ async fn gameplay_status() -> theseus::gameplay::Status {
 #[tauri::command]
 async fn set_gameplay_relay(
 	enabled: bool,
-	key: Option<String>,
 ) -> Result<theseus::gameplay::Status, String> {
 	let state = State::get().await.map_err(|_| "ModBridge is starting.")?;
-	Ok(theseus::gameplay::set(&state.directories.settings_dir, enabled, key).await)
+	Ok(theseus::gameplay::set(&state.directories.settings_dir, enabled).await)
 }
 
 #[tauri::command]

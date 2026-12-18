@@ -6,13 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WebSocket as WsClient, WebSocketServer } from 'ws'
 
-import gameplay from '../src/gameplay/index.js'
+import { createGameplayHandler } from '../src/gameplay/index.js'
 import { serverNetwork } from '../src/relay/server-status.js'
 
 vi.mock('@neon/functions', () => ({ upgradeWebSocket: vi.fn() }))
 
 const host = 'mc.example.org'
-const token = randomBytes(32).toString('hex')
 const first = { address: '93.184.216.34', family: 4 }
 const second = { address: '2606:4700:4700::1111', family: 6 }
 const upgrade = { status: 101 } as Response
@@ -46,14 +45,24 @@ class Peer extends EventEmitter {
 	})
 }
 
+let gameplay: ReturnType<typeof createGameplayHandler>
 let client: Client
 let peers: Peer[]
 let controller: AbortController
 
-function request(path = '/play', auth = 'Bearer ' + token, websocket = true) {
+function request(
+	path = '/play',
+	server: string | null = host,
+	websocket = true,
+	extra: Record<string, string> = {},
+) {
 	return gameplay.fetch(
 		new Request('https://gameplay.example' + path, {
-			headers: { Authorization: auth, ...(websocket ? { Upgrade: 'websocket' } : {}) },
+			headers: {
+				...(server === null ? {} : { 'x-modbridge-server': server }),
+				...(websocket ? { Upgrade: 'websocket' } : {}),
+				...extra,
+			},
 			signal: controller.signal,
 		}),
 	)
@@ -79,7 +88,7 @@ async function connected() {
 
 beforeEach(() => {
 	vi.useFakeTimers()
-	vi.stubEnv('GAMEPLAY_TOKEN', token)
+	gameplay = createGameplayHandler()
 	vi.stubEnv('GAMEPLAY_HOST', host)
 	vi.stubEnv('GAMEPLAY_PORT', '25113')
 	controller = new AbortController()
@@ -108,8 +117,6 @@ afterEach(() => {
 
 describe('Gameplay endpoint', () => {
 	it.each([
-		['GAMEPLAY_TOKEN', ''],
-		['GAMEPLAY_TOKEN', 'weak'],
 		['GAMEPLAY_PORT', '1023'],
 		['GAMEPLAY_PORT', '65536'],
 		['GAMEPLAY_PORT', ''],
@@ -123,14 +130,38 @@ describe('Gameplay endpoint', () => {
 		expect(upgradeWebSocket).not.toHaveBeenCalled()
 	})
 
-	it('requires the same bearer credential for configuration and play', async () => {
-		for (const path of ['/config', '/play']) {
-			for (const auth of ['', token, 'Bearer ' + randomBytes(32).toString('hex')]) {
-				const response = await request(path, auth)
-				expect(response.status).toBe(401)
+	it.each(['/config', '/play'])(
+		'requires the fixed server header on %s and denies browsers',
+		async (path) => {
+			for (const server of [null, '', 'another.example', host + ':25113', host + '.evil.example']) {
+				const response = await request(path, server, true, { Authorization: 'Bearer ignored' })
+				expect(response.status).toBe(403)
 				expect(await response.text()).toBe('')
+				expect(response.headers.has('www-authenticate')).toBe(false)
 			}
-		}
+			for (const origin of ['', 'null', 'https://example.org']) {
+				expect((await request(path, host, true, { Origin: origin })).status).toBe(403)
+			}
+			expect(serverNetwork.lookup).not.toHaveBeenCalled()
+			expect(upgradeWebSocket).not.toHaveBeenCalled()
+		},
+	)
+
+	it('accepts a case-insensitive header but uses the canonical server on the wire', async () => {
+		const config = await request('/config', host.toUpperCase(), false)
+		expect(await config.json()).toEqual({ host, port: 25113 })
+		expect(await request('/play', host.toUpperCase())).toBe(upgrade)
+		client.message(handshake())
+		await vi.advanceTimersByTimeAsync(0)
+		expect(serverNetwork.lookup).toHaveBeenCalledWith(host, { all: true, verbatim: true })
+		expect(serverNetwork.connect).toHaveBeenCalledWith({
+			host: first.address,
+			family: 4,
+			port: 25113,
+		})
+	})
+
+	it('rejects alternate routes, query parameters and non-WebSocket play requests', async () => {
 		expect((await request('/play?host=another.example')).status).toBe(400)
 		expect((await request('/play', undefined, false)).status).toBe(426)
 		expect((await request('/unknown')).status).toBe(404)
@@ -144,6 +175,78 @@ describe('Gameplay endpoint', () => {
 		expect(await config.json()).toEqual({ host, port: 25113 })
 		expect(serverNetwork.lookup).not.toHaveBeenCalled()
 		expect(serverNetwork.connect).not.toHaveBeenCalled()
+	})
+})
+
+describe('Gameplay worker limits', () => {
+	async function open() {
+		const socket = new Client()
+		vi.mocked(upgradeWebSocket).mockReturnValue({
+			socket: socket as unknown as WebSocket,
+			response: upgrade,
+		})
+		expect(await request()).toBe(upgrade)
+		return socket
+	}
+
+	it('bounds simultaneous sessions, including incomplete handshakes, and releases each slot once', async () => {
+		vi.mocked(upgradeWebSocket).mockImplementationOnce(() => {
+			throw new Error('Invalid upgrade')
+		})
+		expect((await request()).status).toBe(400)
+		const sessions = []
+		for (let i = 0; i < 8; i++) sessions.push(await open())
+		const busy = await request()
+		expect(busy.status).toBe(429)
+		expect(busy.headers.get('retry-after')).toBe('1')
+		expect(upgradeWebSocket).toHaveBeenCalledTimes(9)
+		expect((await request('/config', host, false)).status).toBe(200)
+		sessions[0].dispatchEvent(new Event('error'))
+		sessions[0].close()
+		await open()
+		expect((await request()).status).toBe(429)
+		sessions[1].close()
+		await open()
+		sessions[2].message('invalid')
+		await open()
+		expect((await request()).status).toBe(429)
+		await vi.advanceTimersByTimeAsync(10_000)
+		expect(vi.getTimerCount()).toBe(0)
+		await open()
+	})
+
+	it('releases all connected sessions after cancellation or TCP errors', async () => {
+		for (let i = 0; i < 8; i++) (await open()).message(handshake())
+		await vi.advanceTimersByTimeAsync(0)
+		expect(peers).toHaveLength(8)
+		for (const peer of peers) peer.emit('connect')
+		expect((await request()).status).toBe(429)
+		peers[0].emit('error', new Error('Lost connection'))
+		await open()
+		expect((await request()).status).toBe(429)
+		controller.abort()
+		expect(peers.every((peer) => peer.destroyed)).toBe(true)
+		controller = new AbortController()
+		for (let i = 0; i < 8; i++) await open()
+		expect((await request()).status).toBe(429)
+	})
+
+	it('bounds requests across routes and ignores spoofed forwarded addresses', async () => {
+		for (let i = 0; i < 59; i++) {
+			const response = await request('/config', host, false, { 'X-Forwarded-For': '192.0.2.' + i })
+			expect(response.status).toBe(200)
+		}
+		await vi.advanceTimersByTimeAsync(10_000)
+		const socket = await open()
+		socket.close()
+		expect((await request('/config', host, false)).status).toBe(429)
+		const limited = await request('/play', host, true, { 'X-Forwarded-For': '198.51.100.5' })
+		expect(limited.status).toBe(429)
+		expect(limited.headers.get('retry-after')).toBe('50')
+		expect(upgradeWebSocket).toHaveBeenCalledOnce()
+		expect((await request('/config', null, false)).status).toBe(403)
+		await vi.advanceTimersByTimeAsync(50_000)
+		await open()
 	})
 })
 
@@ -360,18 +463,21 @@ describe('Minecraft SRV routing', () => {
 		})
 	})
 
-	it.each([host, 'srv.exaroton.com', 'mc.exaroton.me', 'gibberfish.exaroton.host', 'game.eu.weblatte.io'])(
-		'accepts %s',
-		async (dnsHost) => {
-			vi.mocked(serverNetwork.resolveSrv).mockResolvedValue(service(dnsHost, 65535))
-			await join()
-			expect(serverNetwork.connect).toHaveBeenCalledWith({
-				host: first.address,
-				family: 4,
-				port: 65535,
-			})
-		},
-	)
+	it.each([
+		host,
+		'srv.exaroton.com',
+		'mc.exaroton.me',
+		'gibberfish.exaroton.host',
+		'game.eu.weblatte.io',
+	])('accepts %s', async (dnsHost) => {
+		vi.mocked(serverNetwork.resolveSrv).mockResolvedValue(service(dnsHost, 65535))
+		await join()
+		expect(serverNetwork.connect).toHaveBeenCalledWith({
+			host: first.address,
+			family: 4,
+			port: 65535,
+		})
+	})
 
 	it.each(['ENODATA', 'ENOTFOUND', 'empty'])(
 		'uses the default port for a missing SRV record (%s)',

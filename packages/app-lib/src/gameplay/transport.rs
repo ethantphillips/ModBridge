@@ -6,7 +6,7 @@ use async_tungstenite::tokio::{ConnectStream, connect_async_with_config};
 use async_tungstenite::tungstenite::{
 	Message,
 	client::IntoClientRequest,
-	http::{HeaderValue, Uri, header::AUTHORIZATION},
+	http::{HeaderValue, Uri},
 	protocol::WebSocketConfig,
 };
 use futures::{StreamExt, stream::FuturesUnordered};
@@ -40,7 +40,6 @@ struct Target {
 	host: String,
 	port: u16,
 	endpoint: Uri,
-	authorization: HeaderValue,
 }
 
 async fn cancelled(stop: &mut watch::Receiver<bool>) {
@@ -50,38 +49,33 @@ async fn cancelled(stop: &mut watch::Receiver<bool>) {
 pub(super) async fn serve(
 	listener: TcpListener,
 	endpoint: String,
-	token: String,
 	host: String,
 	port: u16,
 	mut stop: watch::Receiver<bool>,
 	updates: watch::Sender<Activity>,
 ) {
-	let (Ok(local), Ok(endpoint), Ok(mut authorization)) = (
-		listener.local_addr(),
-		endpoint.parse::<Uri>(),
-		HeaderValue::from_str(&format!("Bearer {token}")),
-	) else {
+	let (Ok(local), Ok(endpoint)) =
+		(listener.local_addr(), endpoint.parse::<Uri>())
+	else {
 		return;
 	};
 	let local_test = cfg!(test)
 		&& endpoint.scheme_str() == Some("ws")
 		&& endpoint.host() == Some("127.0.0.1");
 	if !local.ip().is_loopback()
-		|| token.is_empty()
+		|| host.is_empty()
 		|| (endpoint.scheme_str() != Some("wss") && !local_test)
 		|| endpoint.path() != "/play"
 		|| endpoint.query().is_some()
 	{
 		return;
 	}
-	authorization.set_sensitive(true);
 	let target = Target {
 		updates,
 		local,
 		host,
 		port,
 		endpoint,
-		authorization,
 	};
 	let mut sessions = FuturesUnordered::new();
 	loop {
@@ -268,9 +262,10 @@ async fn connect(
 	target: &Target,
 ) -> Option<WebSocketStream<ConnectStream>> {
 	let mut request = target.endpoint.clone().into_client_request().ok()?;
-	request
-		.headers_mut()
-		.insert(AUTHORIZATION, target.authorization.clone());
+	request.headers_mut().insert(
+		super::SERVER_HEADER,
+		HeaderValue::from_str(&target.host).ok()?,
+	);
 	let config = WebSocketConfig::default()
 		.read_buffer_size(CHUNK_SIZE)
 		.write_buffer_size(0)
@@ -400,7 +395,6 @@ mod tests {
 			host: SERVER.into(),
 			port: PORT,
 			endpoint: "wss://relay.example.org/play".parse().unwrap(),
-			authorization: HeaderValue::from_static("Bearer mock"),
 		}
 	}
 
@@ -517,7 +511,6 @@ mod tests {
 		let server = tokio::spawn(serve(
 			listener,
 			format!("ws://{}/play", backend.local_addr().unwrap()),
-			"mock".into(),
 			SERVER.into(),
 			PORT,
 			stopped,
@@ -548,7 +541,11 @@ mod tests {
 		let mut socket =
 			accept_hdr_async(peer, |request: &Request, response| {
 				assert_eq!(request.uri(), "/play");
-				assert!(request.headers()[AUTHORIZATION] == "Bearer mock");
+				assert_eq!(
+					request.headers()[super::super::SERVER_HEADER],
+					SERVER
+				);
+				assert!(!request.headers().contains_key("authorization"));
 				Ok(response)
 			})
 			.await
